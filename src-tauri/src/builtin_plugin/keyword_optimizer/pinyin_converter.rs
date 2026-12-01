@@ -2,7 +2,9 @@ use crate::core::config::setting_builders::SchemaBuilder;
 use async_trait::async_trait;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 use zerolaunch_plugin_api::config::{
     ComponentCore, ComponentType, ConfigError, Configurable, SettingDefinition,
 };
@@ -13,14 +15,25 @@ use super::input_source::{
     SOURCE_REFINED,
 };
 
-#[derive(Serialize, Deserialize, Debug)]
-struct PinyinItem {
-    pinyin: String,
-    word: String,
+#[derive(Deserialize)]
+struct PinyinItem<'a> {
+    #[serde(borrow)]
+    pinyin: Cow<'a, str>,
+    #[serde(borrow)]
+    word: Cow<'a, str>,
 }
 
+static PINYIN: LazyLock<HashMap<char, Cow<'static, str>>> = LazyLock::new(|| {
+    let items: Vec<PinyinItem<'static>> =
+        serde_json::from_str(include_str!("pinyin.json")).expect("Failed to parse pinyin data");
+    items
+        .into_iter()
+        .filter_map(|item| Some((item.word.chars().next()?, item.pinyin)))
+        .collect()
+});
+
 /// 拼音转换器的可持久化配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct PinyinConverterSettings {
     #[serde(rename = "priority", default = "default_priority_25")]
     priority: u32,
@@ -31,9 +44,6 @@ struct PinyinConverterSettings {
     /// 被引用生产者优化器的 component_id；仅当 input_source = optimizer_output 时生效。
     #[serde(rename = "producer_id", default)]
     producer_id: String,
-    /// 预加载的汉字到拼音映射表，不属于用户配置，序列化时跳过。
-    #[serde(skip)]
-    pinyin: HashMap<char, String>,
 }
 
 fn default_input_source() -> String {
@@ -46,60 +56,34 @@ fn default_priority_25() -> u32 {
 
 impl Default for PinyinConverterSettings {
     fn default() -> Self {
-        Self::new()
+        Self {
+            priority: default_priority_25(),
+            input_source: default_input_source(),
+            producer_id: String::new(),
+        }
     }
 }
 
-impl PinyinConverterSettings {
-    const PINYIN_DATA: &'static str = include_str!("./pinyin.json");
-
-    fn new() -> Self {
-        let items: Vec<PinyinItem> =
-            serde_json::from_str(Self::PINYIN_DATA).expect("Failed to parse pinyin data");
-
-        let mut char_to_pinyin: HashMap<char, String> = HashMap::new();
-        for item in items {
-            if let Some(ch) = item.word.chars().next() {
-                char_to_pinyin.insert(ch, item.pinyin);
-            }
-        }
-
-        Self {
-            priority: 25,
-            input_source: SOURCE_NORMALIZED_BASE.to_string(),
-            producer_id: String::new(),
-            pinyin: char_to_pinyin,
-        }
-    }
-
-    /// 将输入字符串中的汉字转换为拼音。
-    /// 连续汉字用空格分隔，非汉字原样保留。
-    fn convert_to_pinyin(&self, input: &str) -> String {
-        let mut result = String::new();
-        let mut prev_is_han = false;
-
-        for c in input.chars() {
-            if let Some(pinyin) = self.pinyin.get(&c) {
-                if !prev_is_han && !result.is_empty() {
-                    result.push(' ');
-                }
-                result.push_str(pinyin);
+/// 连续汉字用空格分隔，非汉字原样保留，去除末尾空白。
+fn convert_to_pinyin(input: &str) -> String {
+    let dictionary = &*PINYIN;
+    let mut result = String::with_capacity(input.len());
+    let mut prev_is_han = false;
+    for c in input.chars() {
+        if let Some(pinyin) = dictionary.get(&c) {
+            if !prev_is_han && !result.is_empty() {
                 result.push(' ');
-                prev_is_han = true;
-            } else {
-                result.push(c);
-                prev_is_han = false;
             }
+            result.push_str(pinyin);
+            result.push(' ');
+            prev_is_han = true;
+        } else {
+            result.push(c);
+            prev_is_han = false;
         }
-
-        result.trim_end().to_string()
     }
-
-    /// 对关键词执行拼音转换优化。
-    fn optimize(&self, keyword: &str) -> Vec<String> {
-        let result = self.convert_to_pinyin(keyword);
-        vec![result]
-    }
+    result.truncate(result.trim_end().len());
+    result
 }
 
 pub struct PinyinConverter {
@@ -123,7 +107,7 @@ impl PinyinConverter {
                 ComponentType::KeywordOptimizer,
                 50,
             ),
-            inner: RwLock::new(PinyinConverterSettings::new()),
+            inner: RwLock::new(PinyinConverterSettings::default()),
         }
     }
 }
@@ -189,14 +173,11 @@ impl Configurable for PinyinConverter {
     }
 
     fn get_settings(&self) -> serde_json::Value {
-        serde_json::to_value(self.inner.read().clone()).unwrap_or_default()
+        serde_json::to_value(&*self.inner.read()).unwrap_or_default()
     }
 
     async fn apply_settings(&self, settings: serde_json::Value) -> Result<(), ConfigError> {
-        let mut parsed: PinyinConverterSettings =
-            serde_json::from_value(settings).unwrap_or_default();
-        // 保留预加载的拼音字典，该字段不属于用户配置
-        parsed.pinyin = self.inner.read().pinyin.clone();
+        let parsed = serde_json::from_value(settings).unwrap_or_default();
         *self.inner.write() = parsed;
         Ok(())
     }
@@ -205,7 +186,7 @@ impl Configurable for PinyinConverter {
 #[async_trait]
 impl KeywordOptimizer for PinyinConverter {
     async fn optimize(&self, keyword: &str) -> Vec<String> {
-        self.inner.read().optimize(keyword)
+        vec![convert_to_pinyin(keyword)]
     }
 
     fn input_source(&self) -> KeywordInputSource {
@@ -241,6 +222,17 @@ mod tests {
         let converter = PinyinConverter::new();
         let result = converter.optimize("chrome").await;
         assert_eq!(result, vec!["chrome"]);
+    }
+
+    #[tokio::test]
+    async fn settings_round_trip_preserves_pinyin_and_spacing() {
+        let converter = PinyinConverter::new();
+        let settings = serde_json::json!({
+            "priority": 9, "input_source": SOURCE_ORIGINAL_NAME, "producer_id": "test"
+        });
+        converter.apply_settings(settings.clone()).await.unwrap();
+        assert_eq!(converter.get_settings(), settings);
+        assert_eq!(converter.optimize("A 微信\u{3000}").await, ["A  wei xin"]);
     }
 }
 

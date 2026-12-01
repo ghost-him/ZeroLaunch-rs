@@ -208,13 +208,13 @@ fn log_corpus_stats(query: &str, scorer: &QueryScorer<'_>, stats: &CorpusStats) 
         return;
     }
     let mut terms: Vec<(String, u32, f64)> = scorer
-        .weights
+        .terms
         .iter()
-        .map(|(term, weight)| {
+        .map(|(term, entry)| {
             (
                 term_label(*term),
                 stats.df.get(term).copied().unwrap_or(0),
-                *weight,
+                entry.idf,
             )
         })
         .collect();
@@ -234,47 +234,52 @@ fn log_corpus_stats(query: &str, scorer: &QueryScorer<'_>, stats: &CorpusStats) 
     );
 }
 
-/// 词频计数缓冲：单次查询内跨 keyword 复用，避免每个 keyword 重新分配计数表。
-/// 仅限本文件内使用。
-struct TermCounts {
-    /// 已计入的 term 与词频（前 `len` 项有效）。
-    entries: Vec<(u64, u32)>,
-    /// 本轮有效条目数。
-    len: usize,
+struct QueryTerm {
+    idf: f64,
+    frequency: u32,
 }
 
-impl TermCounts {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            len: 0,
-        }
+/// 只为胜出的关键词分配展示用的字符串和明细列表。
+struct KeywordScore {
+    edit: f64,
+    length_ratio: f64,
+    overflow: f64,
+    subset: f64,
+    prefix_and_substring: f64,
+}
+
+impl KeywordScore {
+    fn total(&self, bias: f64) -> f64 {
+        self.edit * self.length_ratio * self.overflow
+            + self.subset
+            + self.prefix_and_substring
+            + bias
     }
 
-    /// 清空本轮计数（保留已分配容量）。
-    fn reset(&mut self) {
-        self.len = 0;
-    }
-
-    /// 累加一次词频；表内条目数不超过查询项数，线性查找成本可忽略。
-    fn bump(&mut self, term: u64) {
-        for i in 0..self.len {
-            if self.entries[i].0 == term {
-                self.entries[i].1 += 1;
-                return;
-            }
+    fn into_details(self, bias: f64) -> Vec<ScoreDetail> {
+        use ScoreDetailKind::{Add, Multiply};
+        let has_bias = bias.abs() > f64::EPSILON;
+        let mut details = Vec::with_capacity(5 + usize::from(has_bias));
+        details.extend([
+            score_detail("编辑距离基础分", self.edit, Add),
+            score_detail("长度比率调整", self.length_ratio, Multiply),
+            score_detail("溢出惩罚", self.overflow, Multiply),
+            score_detail("BM25子集分", self.subset, Add),
+            score_detail("KMP匹配分", self.prefix_and_substring, Add),
+        ]);
+        if has_bias {
+            details.push(score_detail("固定偏移", bias, Add));
         }
-        if self.len == self.entries.len() {
-            self.entries.push((term, 1));
-        } else {
-            self.entries[self.len] = (term, 1);
-        }
-        self.len += 1;
+        details
     }
+}
 
-    /// 本轮已计入的 term 与词频。
-    fn iter(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
-        self.entries[..self.len].iter().copied()
+fn score_detail(description: &str, score: f64, kind: ScoreDetailKind) -> ScoreDetail {
+    ScoreDetail {
+        description: description.to_owned(),
+        score,
+        weight: 1.0,
+        kind,
     }
 }
 
@@ -285,168 +290,120 @@ impl TermCounts {
 struct QueryScorer<'a> {
     /// 候选缓存对应的语料统计（df / N / avgdl）。
     stats: &'a CorpusStats,
-    /// 查询 bigram term → idf。
-    weights: HashMap<u64, f64>,
+    /// 查询 bigram 的权重及其在当前关键词中的出现次数。
+    terms: HashMap<u64, QueryTerm>,
+    /// 按首次出现顺序累加浮点分数，并只清零本轮命中的项。
+    matched_terms: Vec<u64>,
     /// 查询项 idf 之和（全部命中时的上界权重）。
     ideal: f64,
-    /// 查询字符数（长度比率与子集分量纲归一化用）。
-    input_len: usize,
-    /// 查询词原文（编辑距离与 KMP 用）。
     query: &'a str,
+    query_chars: Vec<char>,
+    edit_row: Vec<usize>,
+    edit_scale: f64,
     /// BM25 词频饱和系数 k1。
     k1: f64,
     /// BM25 文档长度归一化系数 b。
     b: f64,
-    /// 词频计数缓冲（跨 keyword 复用）。
-    counts: TermCounts,
 }
 
 impl<'a> QueryScorer<'a> {
     /// 构建查询上下文：查询项权重只算一次，供全部候选复用。
     fn new(query: &'a str, stats: &'a CorpusStats, k1: f64, b: f64) -> Self {
-        let mut weights: HashMap<u64, f64> = HashMap::new();
+        let mut terms = HashMap::new();
         let mut ideal = 0.0;
         for_each_bigram(query, |term| {
-            if weights.contains_key(&term) {
-                return;
-            }
-            let weight = stats.idf(term);
-            weights.insert(term, weight);
-            ideal += weight;
+            terms.entry(term).or_insert_with(|| {
+                let idf = stats.idf(term);
+                ideal += idf;
+                QueryTerm { idf, frequency: 0 }
+            });
         });
+        let query_chars: Vec<_> = query.chars().collect();
         Self {
             stats,
-            weights,
+            terms,
+            matched_terms: Vec::new(),
             ideal,
-            input_len: query.chars().count(),
+            edit_row: vec![0; query_chars.len()],
+            edit_scale: adjust_score_log2(query_chars.len() as f64),
             query,
+            query_chars,
             k1,
             b,
-            counts: TermCounts::new(),
         }
     }
 
-    /// 计算单个候选项的匹配分数，生成带明细的 ScoredCandidate
-    ///
-    /// # Arguments
-    /// * `candidate` - 搜索候选项
-    ///
-    /// # Returns
-    /// * 候选项取其全部 keyword 的最高分；所有 keyword 都被容错门过滤时只保留固定偏移
     fn score(&mut self, candidate: &SearchCandidate) -> ScoredCandidate {
-        let mut best_score: f64 = -10000.0;
-        let mut best_details: Vec<ScoreDetail> = Vec::new();
-
+        let mut best_score = -10000.0;
+        let mut best = None;
         for keyword in &candidate.keywords {
-            let input_len = self.input_len;
-            let target_len = keyword.chars().count();
-
-            // 条件容错：短关键字（<=2字符）严格匹配，长关键字允许多打1字符
-            let tolerance = if target_len <= 2 { 0 } else { 1 };
-            if target_len + tolerance < input_len {
-                continue;
-            }
-
-            let mut details: Vec<ScoreDetail> = Vec::new();
-
-            // 1. 最短编辑距离基础分
-            let edit_distance_score = shortest_edit_dis(keyword, self.query);
-            details.push(ScoreDetail {
-                score: edit_distance_score,
-                weight: 1.0,
-                description: "编辑距离基础分".to_string(),
-                kind: ScoreDetailKind::Add,
-            });
-
-            let mut score = edit_distance_score;
-
-            // 2. 长度比率调整
-            let input_len_f = input_len as f64;
-            let target_len_f = target_len as f64;
-
-            let ratio = if input_len > target_len {
-                1.0
-            } else {
-                input_len_f / target_len_f
-            };
-            let length_ratio_adjustment = adjust_score_log2(ratio);
-            score *= length_ratio_adjustment;
-            details.push(ScoreDetail {
-                score: length_ratio_adjustment,
-                weight: 1.0,
-                description: "长度比率调整".to_string(),
-                kind: ScoreDetailKind::Multiply,
-            });
-
-            // 3. 动态溢出惩罚
-            let overflow_penalty = if input_len > target_len {
-                let overflow_ratio = (input_len_f - target_len_f) / target_len_f;
-                let penalty = (1.0 - overflow_ratio * 0.3).max(0.7);
-                score *= penalty;
-                penalty
-            } else {
-                1.0
-            };
-            details.push(ScoreDetail {
-                score: overflow_penalty,
-                weight: 1.0,
-                description: "溢出惩罚".to_string(),
-                kind: ScoreDetailKind::Multiply,
-            });
-
-            // 4. BM25 子集匹配分（命中 bigram 的稀有度加权，取代旧的字符多重集计数）
-            let bm25_subset_score = self.subset_score(keyword);
-            score += bm25_subset_score;
-            details.push(ScoreDetail {
-                score: bm25_subset_score,
-                weight: 1.0,
-                description: "BM25子集分".to_string(),
-                kind: ScoreDetailKind::Add,
-            });
-
-            // 5. KMP 首字符+子串匹配分
-            let kmp_score = kmp(keyword, self.query);
-            score += kmp_score;
-            details.push(ScoreDetail {
-                score: kmp_score,
-                weight: 1.0,
-                description: "KMP匹配分".to_string(),
-                kind: ScoreDetailKind::Add,
-            });
-
-            // 6. 固定偏移
-            if candidate.bias.abs() > f64::EPSILON {
-                details.push(ScoreDetail {
-                    score: candidate.bias,
-                    weight: 1.0,
-                    description: "固定偏移".to_string(),
-                    kind: ScoreDetailKind::Add,
-                });
-            }
-            score += candidate.bias;
-
-            if score > best_score {
-                best_score = score;
-                best_details = details;
+            if let Some(parts) = self.score_keyword(keyword) {
+                let total = parts.total(candidate.bias);
+                if total > best_score {
+                    best_score = total;
+                    best = Some(parts);
+                }
             }
         }
 
-        // 如果没有任何 keyword 匹配（best_score 仍为初始值），仅保留 bias
-        if best_score <= -10000.0 {
-            best_score = candidate.bias;
-            best_details = vec![ScoreDetail {
-                score: candidate.bias,
-                weight: 1.0,
-                description: "固定偏移(无匹配)".to_string(),
-                kind: ScoreDetailKind::Add,
-            }];
-        }
-
+        let detailed_score = match best {
+            Some(parts) => parts.into_details(candidate.bias),
+            None => {
+                best_score = candidate.bias;
+                vec![score_detail(
+                    "固定偏移(无匹配)",
+                    candidate.bias,
+                    ScoreDetailKind::Add,
+                )]
+            }
+        };
         ScoredCandidate {
             candidate_id: candidate.id,
             score: best_score,
-            detailed_score: best_details,
+            detailed_score,
         }
+    }
+
+    fn score_keyword(&mut self, keyword: &str) -> Option<KeywordScore> {
+        let input_len = self.query_chars.len();
+        let target_len = keyword.chars().count();
+        // 最多多输一个字符，长度不超过 2 的关键词要求更严格。
+        if input_len > target_len + usize::from(target_len > 2) {
+            return None;
+        }
+
+        let contains = keyword.contains(self.query);
+        let edit = if input_len == 0 {
+            1.0
+        } else {
+            let distance = if contains {
+                0
+            } else {
+                min_substring_edits(keyword, &self.query_chars, &mut self.edit_row)
+            };
+            let similarity = 1.0 - distance as f64 / input_len as f64;
+            self.edit_scale * (3.0 * similarity - 2.0).exp()
+        };
+
+        let (ratio, overflow) = if input_len > target_len {
+            let excess = (input_len - target_len) as f64 / target_len as f64;
+            (1.0, (1.0 - excess * 0.3).max(0.7))
+        } else {
+            (input_len as f64 / target_len as f64, 1.0)
+        };
+        let prefix_len = keyword
+            .chars()
+            .zip(&self.query_chars)
+            .take_while(|(a, b)| a == *b)
+            .count();
+
+        Some(KeywordScore {
+            edit,
+            length_ratio: adjust_score_log2(ratio),
+            overflow,
+            subset: self.subset_score(keyword),
+            prefix_and_substring: (prefix_len + if contains { input_len } else { 0 }) as f64,
+        })
     }
 
     /// BM25 子集分：查询 bigram 在 keyword 文档上的加权覆盖率 × 查询长度。
@@ -458,32 +415,26 @@ impl<'a> QueryScorer<'a> {
         if self.ideal <= 0.0 {
             return 0.0;
         }
-        let (k1, b, avg_len, ideal, input_len) = (
-            self.k1,
-            self.b,
-            self.stats.avg_len,
-            self.ideal,
-            self.input_len as f64,
-        );
-        let weights = &self.weights;
-        let counts = &mut self.counts;
-        counts.reset();
         let doc_len = for_each_bigram(keyword, |term| {
-            if weights.contains_key(&term) {
-                counts.bump(term);
+            if let Some(entry) = self.terms.get_mut(&term) {
+                if entry.frequency == 0 {
+                    self.matched_terms.push(term);
+                }
+                entry.frequency += 1;
             }
         });
         if doc_len == 0 {
             return 0.0;
         }
-        let norm = 1.0 - b + b * doc_len as f64 / avg_len;
+
+        let norm = 1.0 - self.b + self.b * doc_len as f64 / self.stats.avg_len;
         let mut raw = 0.0;
-        for (term, freq) in counts.iter() {
-            let weight = weights[&term];
-            let freq = freq as f64;
-            raw += weight * freq * (k1 + 1.0) / (freq + k1 * norm);
+        for term in self.matched_terms.drain(..) {
+            let entry = self.terms.get_mut(&term).expect("命中项来自查询词表");
+            let freq = std::mem::take(&mut entry.frequency) as f64;
+            raw += entry.idf * freq * (self.k1 + 1.0) / (freq + self.k1 * norm);
         }
-        raw / ideal * input_len
+        raw / self.ideal * self.query_chars.len() as f64
     }
 }
 
@@ -574,23 +525,15 @@ fn pack_bigram(left: char, right: char) -> u64 {
 /// 「Node.js Command Prompt」这类含空格名对齐；边界哨兵让首字符与末字符位置携带位置信息
 /// （`^p` / `p$` 与中间的 `ps` 是不同 term），弥补字符多重集丢失的顺序信息。
 fn for_each_bigram(text: &str, mut emit: impl FnMut(u64)) -> usize {
-    let mut prev: Option<char> = None;
-    let mut last: Option<char> = None;
+    let mut prev = TERM_START;
     let mut count = 0;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            continue;
-        }
-        emit(match prev {
-            Some(p) => pack_bigram(p, c),
-            None => pack_bigram(TERM_START, c),
-        });
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        emit(pack_bigram(prev, c));
+        prev = c;
         count += 1;
-        prev = Some(c);
-        last = Some(c);
     }
-    if let Some(l) = last {
-        emit(pack_bigram(l, TERM_END));
+    if count > 0 {
+        emit(pack_bigram(prev, TERM_END));
         count += 1;
     }
     count
@@ -608,83 +551,26 @@ fn term_label(term: u64) -> String {
     format!("{}{}", render(left), render(right))
 }
 
-/// 权重计算最短编辑距离
-///
-/// 计算 `compare_name` 的某个后缀与 `input_name` 的最短编辑距离，
-/// 并将距离转换为分数（距离越小分数越高）。
-///
-/// # Arguments
-/// * `compare_name` - 目标字符串
-/// * `input_name` - 用户输入字符串
-///
-/// # Returns
-/// * 基于最短编辑距离的加权分数
-fn shortest_edit_dis(compare_name: &str, input_name: &str) -> f64 {
-    let compare_chars: Vec<char> = compare_name.chars().collect();
-    let input_chars: Vec<char> = input_name.chars().collect();
-    let m = compare_chars.len();
-    let n = input_chars.len();
-
-    if n == 0 {
-        return 1.0;
+/// 查询与关键词任意子串之间的最小编辑距离。每行的首列为零，允许跳过关键词前缀。
+fn min_substring_edits(keyword: &str, query: &[char], row: &mut [usize]) -> usize {
+    for (column, cell) in row.iter_mut().enumerate() {
+        *cell = column + 1;
     }
-
-    let mut prev = vec![0i32; n + 1];
-    let mut current = vec![0i32; n + 1];
-    let mut min_operations = n as i32;
-
-    for (j, value) in prev.iter_mut().enumerate() {
-        *value = j as i32;
-    }
-
-    for i in 1..=m {
-        current[0] = 0;
-        for j in 1..=n {
-            let cost = if compare_chars[i - 1] == input_chars[j - 1] {
-                0
-            } else {
-                1
-            };
-            current[j] = (prev[j - 1] + cost)
-                .min(prev[j] + 1)
-                .min(current[j - 1] + 1);
+    let mut best = query.len();
+    for ch in keyword.chars() {
+        let mut diagonal = 0;
+        let mut left = 0;
+        for (&input, above) in query.iter().zip(row.iter_mut()) {
+            let next = (diagonal + usize::from(input != ch))
+                .min(*above + 1)
+                .min(left + 1);
+            diagonal = *above;
+            *above = next;
+            left = next;
         }
-        if current[n] < min_operations {
-            min_operations = current[n];
-        }
-        std::mem::swap(&mut prev, &mut current);
+        best = best.min(left);
     }
-
-    let value = 1.0 - (min_operations as f64 / n as f64);
-    adjust_score_log2(n as f64) * (3.0 * value - 2.0).exp()
-}
-
-/// KMP 首字符 + 子串匹配
-///
-/// 计算首字符串连续匹配长度与子串包含匹配的加和分数。
-///
-/// # Arguments
-/// * `compare_name` - 目标字符串
-/// * `input_name` - 用户输入字符串
-///
-/// # Returns
-/// * 首字符匹配分 + 子串匹配分
-fn kmp(compare_name: &str, input_name: &str) -> f64 {
-    let mut ret: f64 = 0.0;
-
-    for (c1, c2) in compare_name.chars().zip(input_name.chars()) {
-        if c1 == c2 {
-            ret += 1.0;
-        } else {
-            break;
-        }
-    }
-
-    if compare_name.contains(input_name) {
-        ret += input_name.chars().count() as f64;
-    }
-
-    ret
+    best
 }
 
 use crate::plugin_framework::builtin_registry::SearchEngineEntry;
@@ -736,6 +622,15 @@ mod tests {
             .collect();
         candidates.push(target);
         CorpusStats::build(&candidates, 1)
+    }
+
+    #[test]
+    fn edit_row_is_reset_for_each_unicode_keyword() {
+        let query = ['a', '中', '🎵'];
+        let mut row = [0; 3];
+        for (keyword, expected) in [("前a中🎵后", 0), ("无关", 3), ("a🎵", 1), ("", 3)] {
+            assert_eq!(min_substring_edits(keyword, &query, &mut row), expected);
+        }
     }
 
     /// 子集分不再奖励「字符多重集」噪声：`snipaste` 对查询 `ps` 由 2.0 降为 0。

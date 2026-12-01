@@ -1,8 +1,6 @@
 use crate::plugin::types::{CandidateId, ExecutionTarget, SearchCandidate};
-use dashmap::DashMap;
-use dashmap::Entry;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tracing::{debug, warn};
 
 #[derive(Clone)]
@@ -10,7 +8,7 @@ pub struct CachedCandidateData {
     /// 当前缓存的候选数据
     candidates: Vec<SearchCandidate>,
     /// 候选ID到索引的映射
-    index: DashMap<CandidateId, usize>,
+    index: HashMap<CandidateId, usize>,
     /// 该方法用于去重，只有没有重复的候选项才会被添加到candidates中，重复的候选项会被丢弃掉
     /// 判断的依据：执行目标
     cached_targets: HashSet<ExecutionTarget>,
@@ -51,7 +49,7 @@ impl CachedCandidateData {
     pub fn new() -> Self {
         Self {
             candidates: Vec::new(),
-            index: DashMap::new(),
+            index: HashMap::new(),
             cached_targets: HashSet::new(),
             cached_display_names: HashSet::new(),
             next_candidate_id: 1,
@@ -82,7 +80,7 @@ impl CachedCandidateData {
     /// 参数：data - to_data() 导出的快照。
     /// debug 构建校验快照不变量：id 与位置一一对应、id 唯一、目标与显示名无重复。
     pub fn from_data(data: CandidateCacheSnapshot) -> Self {
-        let index = DashMap::new();
+        let mut index = HashMap::with_capacity(data.candidates.len());
         let mut cached_targets = HashSet::new();
         let mut cached_display_names = HashSet::new();
         for (pos, candidate) in data.candidates.iter().enumerate() {
@@ -123,55 +121,52 @@ impl CachedCandidateData {
     }
 
     /// 添加一个候选人
-    pub fn add_candidate(&mut self, mut candidate: SearchCandidate) {
-        if self.has_target(&candidate.target) || self.has_display_name(&candidate.name) {
+    pub fn add_candidate(&mut self, candidate: SearchCandidate) {
+        if self.cached_targets.contains(&candidate.target)
+            || !self
+                .cached_display_names
+                .insert(candidate.name.to_lowercase())
+        {
             debug!(
                 "候选项已存在，丢弃重复的候选项: target = {:?}, name = {}",
                 candidate.target, candidate.name
             );
             return;
         }
-        let candidate_id = self.next_candidate_id;
-        candidate.id = candidate_id;
-        self.cached_targets.insert(candidate.target.clone());
-        self.cached_display_names
-            .insert(candidate.name.to_lowercase());
-        self.candidates.push(candidate);
-        self.index.insert(candidate_id, self.candidates.len() - 1);
-        self.next_candidate_id += 1;
+        self.push_candidate(candidate);
     }
 
     /// 添加宿主插件候选（沉浸式插件唤醒项）。
     /// 仅按执行目标去重（target 为 ExecutionTarget::Plugin(id)，注册表保证唯一）；
     /// 不按展示名去重——插件候选与数据源候选可能同名，互不丢弃。
-    pub fn add_plugin_candidate(&mut self, mut candidate: SearchCandidate) {
-        if self.has_target(&candidate.target) {
+    pub fn add_plugin_candidate(&mut self, candidate: SearchCandidate) {
+        if self.cached_targets.contains(&candidate.target) {
             warn!(
                 "插件候选项已存在，丢弃重复项: target = {:?}",
                 candidate.target
             );
             return;
         }
-        let candidate_id: u64 = self.next_candidate_id;
-        candidate.id = candidate_id;
+        self.push_candidate(candidate);
+    }
+
+    fn push_candidate(&mut self, mut candidate: SearchCandidate) {
+        candidate.id = self.next_candidate_id;
+        self.index.insert(candidate.id, self.candidates.len());
         self.cached_targets.insert(candidate.target.clone());
         self.candidates.push(candidate);
-        self.index.insert(candidate_id, self.candidates.len() - 1);
         self.next_candidate_id += 1;
     }
 
     /// 根据id获得指定的一个候选人
     pub fn get_candidate(&self, id: CandidateId) -> Option<&SearchCandidate> {
-        match self.index.entry(id) {
-            Entry::Occupied(entry) => Some(&self.candidates[*entry.get()]),
-            Entry::Vacant(_) => None,
-        }
+        self.index.get(&id).map(|&pos| &self.candidates[pos])
     }
 
     /// 添加多个候选人
     pub fn add_candidates(&mut self, candidates: CachedCandidateData) {
-        for candidate in candidates.candidates.iter() {
-            self.add_candidate(candidate.clone());
+        for candidate in candidates.candidates {
+            self.add_candidate(candidate);
         }
     }
 
@@ -183,17 +178,6 @@ impl CachedCandidateData {
     /// 获得原始的数据的可变引用
     pub fn get_candidates_mut(&mut self) -> &mut Vec<SearchCandidate> {
         &mut self.candidates
-    }
-
-    /// 判断是否已经缓存了某个执行目标的候选项了
-    fn has_target(&self, target: &ExecutionTarget) -> bool {
-        self.cached_targets.contains(target)
-    }
-
-    /// 判断是否已经缓存了某个显示名的候选项（忽略大小写）
-    fn has_display_name(&self, display_name: &str) -> bool {
-        self.cached_display_names
-            .contains(&display_name.to_lowercase())
     }
 }
 
@@ -212,6 +196,25 @@ mod tests {
             bias: 0.0,
             trigger_keywords: Vec::new(),
         }
+    }
+
+    #[test]
+    fn discarded_candidates_do_not_reserve_their_name_or_target() {
+        let mut cache = CachedCandidateData::new();
+        let mut first = sample_candidate(1);
+        first.name = "Alpha".into();
+        cache.add_candidate(first.clone());
+        let mut second = sample_candidate(2);
+        second.name = "Beta".into();
+        let mut same_name = second.clone();
+        same_name.name = "ALPHA".into();
+        cache.add_candidate(same_name);
+        let mut same_target = first;
+        same_target.name = second.name.clone();
+        cache.add_candidate(same_target);
+        cache.add_candidate(second);
+        assert_eq!(cache.get_candidate(2).unwrap().name, "Beta");
+        assert!(cache.get_candidate(3).is_none());
     }
 
     /// to_data → from_data 一一对应：id 序列、顺序、内容全部保真，

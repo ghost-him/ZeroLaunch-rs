@@ -272,6 +272,7 @@ cli_server/
 ## 从哪里开始
 
 - **AI 约束规则** → `.omp/RULES.md`（始终生效的工程纪律，常驻 system prompt）+ `.omp/rules/`（TTSR 条件规则：领域规范在首次访问相关文件时自动注入，编码规则在检测到坏模式时中断纠正）
+- **改动规则 / 技能时** → 唯一权威是 `.omp/`；改完 MUST 执行 `node utils/sync-antigravity.mjs` 重算 `.agents/`（Antigravity 视图层）。`.agents/` 是生成物，NEVER 手工编辑；不跑脚本则 Antigravity 侧仍是旧内容。
 - **第三方插件开发** → `crates/plugin-api/README.md`
 - **可复用操作技能** → `.omp/skills/`（真机验证、代码审查、发版、变更总结等操作手册；改动 UI/面板后做真机验证见 `dev-verify-cdp`，改插件见 `plugin-real-verify`）
 

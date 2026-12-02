@@ -1,6 +1,6 @@
 ---
 name: add-rule
-description: 分析规则需求，设计 TTSR 规则的 frontmatter（condition、scope），生成 .omp/rules/ 下的规则文件
+description: 分析规则需求，设计 TTSR 规则的 frontmatter（condition、scope），生成 .omp/rules/ 下的规则文件，并收尾重跑同步脚本更新 .agents/ Antigravity 视图层
 argument-hint: "无直接参数 — 通过自然语言描述规则内容来触发"
 ---
 
@@ -238,7 +238,25 @@ scope: <流范围 token，支持数组或逗号分隔>
 - 给出示例：正确写法 + 错误写法
 - 保持简短：超过 200 行考虑拆分
 
-### 第四步：自我校验
+### 第四步：同步 Antigravity 视图层（必做）
+
+规则 / 技能的**唯一权威**是 `.omp/`；`.agents/` 是 `utils/sync-antigravity.mjs` 生成的 Antigravity 视图层（派生副本）。新增或改动规则后 MUST 立即在仓库根目录执行：
+
+```
+node utils/sync-antigravity.mjs
+```
+
+脚本幂等、无第三方依赖、只重写自己生成的产物（不修改 `.omp/`）。它会：
+
+- 为每条 `.omp/rules/*.md` 生成 `.agents/antigravity-rules/<同名>.md`，`trigger: glob` 及 `globs` 由原 TTSR `scope` 的括号内容推导（无 glob 时降级为 `model_decision`）
+- 把 `.omp/RULES.md` 生成为 `00-engineering-discipline.md`（`trigger: always_on`）
+- 重写 `.agents/rules.json`、`.agents/skills.json`、`.agents/AGENTS.md`
+
+**NEVER** 直接编辑 `.agents/antigravity-rules/`、`.agents/AGENTS.md` 或那两个 manifest——生成物带 `GENERATED` 标记，下次同步会被静默覆盖。技能（`SKILL.md`）由 `skills.json` 直接指向 `.omp/skills/`，无需转换，脚本重跑只是幂等兜底。
+
+检查脚本输出：规则源文件数 = `.omp/rules/*.md` 数、`trigger: glob` 数符合预期、无「缺 description」、无「超过 24KB」。不跑脚本，Antigravity 侧看到的仍是旧规则，且不会有任何报错。
+
+### 第五步：自我校验
 
 在生成后确认：
 
@@ -249,3 +267,4 @@ scope: <流范围 token，支持数组或逗号分隔>
 - [ ] YAML 中的正则转义正确——YAML 双引号中 `\.`、`\(` 会原样传递到正则（不需要额外转义）；如果用单引号+数组形式，完全不用操心转义
 - [ ] scope 中的 glob 路径在项目中确实能匹配到文件（用 `glob` 快速验证）
 - [ ] `condition` 数组的每个条目都能编译通过（非空、非纯空白、有效的正则语法）
+- [ ] **已执行 `node utils/sync-antigravity.mjs`**，且 `.agents/antigravity-rules/` 里存在同名生成规则（`trigger` / `globs` 由本规则 `scope` 正确推导，可在 `Settings → Projects → Customizations` 复核）

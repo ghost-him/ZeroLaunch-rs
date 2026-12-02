@@ -28,8 +28,8 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use zerolaunch_plugin_api::config::{
-    DataActionBinding, DropSpec, EffectActionBinding, FieldAction, FieldUiMetadata, PathMode,
-    PrimitiveType, SchemaKind, SchemaNode, SettingDefinition, VisibleWhen, WidgetHint,
+    DataActionBinding, DropSpec, EffectActionBinding, FieldAction, FieldLink, FieldUiMetadata,
+    PathMode, PrimitiveType, SchemaKind, SchemaNode, SettingDefinition, VisibleWhen, WidgetHint,
 };
 
 /// Schema 构建器 —— 链式构建 `SettingDefinition`。
@@ -221,6 +221,7 @@ impl SchemaBuilder {
                 action: None,
                 detail_action: None,
                 drop: None,
+                link: None,
             },
         }
     }
@@ -282,6 +283,15 @@ impl SchemaBuilder {
     /// 绑定数据注入 action，前端据此渲染搜索/检测按钮并填充字段。
     pub fn data_action(mut self, action: DataActionBinding) -> Self {
         self.ui.action = Some(FieldAction::Data(action));
+        self
+    }
+
+    /// 绑定字段跳转：前端在字段旁渲染跳转按钮，点击切到目标组件所属设置分类。
+    pub fn link(mut self, component: &str, label: &str) -> Self {
+        self.ui.link = Some(FieldLink {
+            component: component.to_string(),
+            label: label.to_string(),
+        });
         self
     }
 

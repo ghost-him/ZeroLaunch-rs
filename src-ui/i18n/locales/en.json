@@ -1027,7 +1027,8 @@
         "model_id": {
           "label": "Assistant model",
           "desc": "Pick one of the configured chat models; empty keeps the assistant off",
-          "note": "The model must support tool calling; it's enabled by default, so switch models if yours doesn't support it"
+          "note": "The model must support tool calling; it's enabled by default, so switch models if yours doesn't support it",
+          "link": "Configure model"
         }
       },
       "actions": {

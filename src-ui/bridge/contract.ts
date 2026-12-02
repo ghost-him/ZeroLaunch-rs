@@ -304,6 +304,19 @@ export interface FieldUiMetadata {
   detailAction: DetailActionDef | null
   /** 拖放投放声明；null（或旧版插件缺省该字段）表示本字段不接受拖放。 */
   drop?: DropSpec | null
+  /** 字段跳转声明；null 表示该字段不显示跳转按钮。 */
+  link: FieldLink | null
+}
+
+/**
+ * 字段跳转声明 — 在字段旁渲染跳转按钮，点击切到目标组件所属的设置分类。
+ * 不定位具体字段；用于「本字段依赖另一处配置」的引导。
+ */
+export interface FieldLink {
+  /** 目标设置组件 id；前端据此找到所属侧栏分类。 */
+  component: string
+  /** 按钮文案（i18n key）。 */
+  label: string
 }
 
 /**

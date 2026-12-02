@@ -15,6 +15,11 @@ export interface FieldRevealAccessor {
    * 返回是否找到了可显示该组件的分类；false 表示该组件不在任何分类视图里。
    */
   request: (componentId: string, fieldKey: string) => boolean
+  /**
+   * 跳到目标组件所在的设置分类（不定位具体字段），存在未保存修改时先确认丢弃。
+   * 返回是否找到了可显示该组件的分类。
+   */
+  navigateToComponent: (componentId: string) => Promise<boolean>
   /** 消费并清除当前揭示目标：消费方完成定位后调用，避免页面重进时重复滚动。 */
   consume: () => void
 }

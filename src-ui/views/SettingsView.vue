@@ -190,7 +190,22 @@ function requestReveal(componentId: string, fieldKey: string): boolean {
   return category !== undefined
 }
 
-provide(FIELD_REVEAL_KEY, { target: revealTarget, request: requestReveal, consume: clearReveal })
+/**
+ * 字段跳转：切到目标组件所属分类，不定位具体字段。
+ * 存在未保存修改时先确认丢弃，取消则留在当前分类。
+ * 参数：componentId - 目标组件 id。
+ * 返回：是否找到可显示该组件的分类。
+ */
+async function navigateToComponent(componentId: string): Promise<boolean> {
+  const category = categoryByComponent.value.get(componentId)
+  if (!category) return false
+  if (category.key !== selectedId.value && !await unsavedChanges.confirmDiscard()) return false
+  clearReveal()
+  selectedId.value = category.key
+  return true
+}
+
+provide(FIELD_REVEAL_KEY, { target: revealTarget, request: requestReveal, navigateToComponent, consume: clearReveal })
 
 const selectedCategory = computed(() => {
   if (!selectedId.value) return null

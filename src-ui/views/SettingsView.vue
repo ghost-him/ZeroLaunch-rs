@@ -255,14 +255,14 @@ onMounted(async () => {
     })
   })
 
-  // 关闭按钮由后端 prevent_close 转到前端：先确认未保存修改，再销毁窗口。
-  // 设置窗口按需创建、关闭即回收其 WebView2 进程，下次打开重新创建。
+  // 关闭按钮由后端 prevent_close 转到前端：先确认未保存修改，再隐藏窗口。
+  // 首次打开时按需创建，之后关闭仅隐藏复用；再次打开无需重建 WebView2。
   unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
-    // 后端已阻止原生关闭，是否销毁由下面的确认结果决定
+    // 后端已阻止原生关闭；窗口保留复用，同时阻止前端封装默认的 destroy
     event.preventDefault()
     if (!await unsavedChanges.confirmDiscard()) return
-    await getCurrentWindow().destroy().catch((error) => {
-      console.warn('[settings] 销毁设置窗口失败', error)
+    await getCurrentWindow().hide().catch((error) => {
+      console.warn('[settings] 隐藏设置窗口失败', error)
     })
   })
 

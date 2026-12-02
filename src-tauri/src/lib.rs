@@ -388,7 +388,7 @@ pub(crate) fn ensure_setting_window(
         message: e.to_string(),
     })?;
 
-    // 关闭按钮由前端确认未保存修改后调用 destroy 销毁（窗口不再隐藏复用）；
+    // 关闭按钮由前端确认未保存修改后隐藏窗口（窗口保留复用，下次打开无需重建）；
     // 后端阻止默认关闭，避免跳过前端的确认流程。
     window.on_window_event(|event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {

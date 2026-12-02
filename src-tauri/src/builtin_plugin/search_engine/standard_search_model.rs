@@ -261,6 +261,7 @@ struct KeywordScore {
 }
 
 impl KeywordScore {
+    /// 合成前 5 步的评分分量，并加上第 6 步的候选固定偏移。
     fn total(&self, bias: f64) -> f64 {
         self.edit * self.length_ratio * self.overflow
             + self.subset
@@ -280,6 +281,7 @@ impl KeywordScore {
             score_detail("KMP匹配分", self.prefix_and_substring, Add),
         ]);
         if has_bias {
+            // 6. 固定偏移：|bias| 不超过 EPSILON 时视为无偏移，不生成明细。
             details.push(score_detail("固定偏移", bias, Add));
         }
         details
@@ -391,8 +393,9 @@ impl<'a> QueryScorer<'a> {
             return None;
         }
 
+        // 1. 编辑距离基础分：query 是 keyword 子串时距离为 0，跳过 DP。
         let contains = keyword.contains(self.query);
-        let edit = if input_len == 0 {
+        let edit_distance_score = if input_len == 0 {
             1.0
         } else {
             let distance = if contains {
@@ -404,24 +407,39 @@ impl<'a> QueryScorer<'a> {
             self.edit_scale * (3.0 * similarity - 2.0).exp()
         };
 
-        let (ratio, overflow) = if input_len > target_len {
-            let excess = (input_len - target_len) as f64 / target_len as f64;
-            (1.0, (1.0 - excess * 0.3).max(0.7))
+        // 2. 长度比率调整。
+        let ratio = if input_len > target_len {
+            1.0
         } else {
-            (input_len as f64 / target_len as f64, 1.0)
+            input_len as f64 / target_len as f64
         };
+        let length_ratio_adjustment = adjust_score_log2(ratio);
+
+        // 3. 动态溢出惩罚。
+        let overflow_penalty = if input_len > target_len {
+            let overflow_ratio = (input_len - target_len) as f64 / target_len as f64;
+            (1.0 - overflow_ratio * 0.3).max(0.7)
+        } else {
+            1.0
+        };
+
+        // 4. BM25 子集分。
+        let bm25_subset_score = self.subset_score(keyword);
+
+        // 5. KMP 首字符 + 子串匹配分。
         let prefix_len = keyword
             .chars()
             .zip(&self.query_chars)
             .take_while(|(a, b)| a == *b)
             .count();
+        let kmp_score = (prefix_len + if contains { input_len } else { 0 }) as f64;
 
         Some(KeywordScore {
-            edit,
-            length_ratio: adjust_score_log2(ratio),
-            overflow,
-            subset: self.subset_score(keyword),
-            prefix_and_substring: (prefix_len + if contains { input_len } else { 0 }) as f64,
+            edit: edit_distance_score,
+            length_ratio: length_ratio_adjustment,
+            overflow: overflow_penalty,
+            subset: bm25_subset_score,
+            prefix_and_substring: kmp_score,
         })
     }
 

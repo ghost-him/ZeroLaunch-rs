@@ -37,3 +37,7 @@ debug:
   enabled: true
 
 # MCP 配置通过 .omp/mcp.json 独立管理
+
+# 只从 native(.omp/) 发现规则、技能与上下文，跳过 .agents/ 视图层
+disabledProviders:
+  - agents

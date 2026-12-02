@@ -8,7 +8,7 @@ argument-hint: "[范围: all | <规则文件名>]"
 
 审计并更新 `.omp/rules/` 文件，使其保持准确、精准、精简。本技能会在规则文本与实际代码之间进行系统性的交叉比对，然后应用修复。
 
-> 本技能会改动规则文件，收尾 MUST 执行 `node utils/sync-antigravity.mjs` 重算 `.agents/`（Antigravity 视图层）。`.omp/` 是唯一权威，NEVER 直接编辑 `.agents/` 生成物。
+> 本技能会改动规则文件，收尾 MUST 执行 `node utils/sync-agents-view.mjs` 重算 `.agents/`（通用视图层）。`.omp/` 是唯一权威，NEVER 直接编辑 `.agents/` 生成物。
 
 ## 触发时机
 
@@ -182,7 +182,7 @@ argument-hint: "[范围: all | <规则文件名>]"
 4. **并集守恒**（仅适用于拆分组）：拆分后小规则 `condition` ∪ 大规则(新) `condition` == 原大规则 `condition`，触发覆盖不丢失
 5. **零重叠**（仅适用于拆分组）：拆分后两规则 `condition` 交集为空，不再重复触发
 6. **同质/异质复核**：对每对重叠规则，确认"小规则是大规则主题子方面（同质）还是独立关切点（异质）"的判定成立
-7. **同步 Antigravity 视图层（必做）**：执行 `node utils/sync-antigravity.mjs`，确认输出的「规则源文件」数 = 当前 `.omp/rules/*.md` 数量（本轮删除的规则对应生成物须被幂等清理），且 `.agents/antigravity-rules/` 无与权威源不一致的残留；NEVER 直接编辑 `.agents/` 生成物
+7. **同步 通用视图层（必做）**：执行 `node utils/sync-agents-view.mjs`，确认输出的「规则源文件」数 = 当前 `.omp/rules/*.md` 数量（本轮删除的规则对应生成物须被幂等清理），且 `.agents/rules/` 无与权威源不一致的残留；NEVER 直接编辑 `.agents/` 生成物
 
 ## 核心原则（适用于规则文件）
 

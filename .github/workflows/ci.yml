@@ -21,6 +21,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          # commitlint 需要 origin/<base> 与 HEAD 的 merge-base 才能确定 PR 提交范围；
+          # 默认浅克隆（depth=1）下不存在共同祖先，commitlint 会直接报错退出。
+          fetch-depth: 0
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

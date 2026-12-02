@@ -308,9 +308,13 @@ struct QueryScorer<'a> {
     matched_terms: Vec<u64>,
     /// 查询项 idf 之和（全部命中时的上界权重）。
     ideal: f64,
+    /// 查询词原文（调用方已归一化），供 `contains` 子串判定使用。
     query: &'a str,
+    /// 查询词字符序列；长度用于容错门、长度比率与 BM25 缩放，并决定编辑距离缓冲大小。
     query_chars: Vec<char>,
+    /// 编辑距离 DP 的复用行缓冲（长度 = `query_chars.len()`），每个 keyword 重新初始化。
     edit_row: Vec<usize>,
+    /// 查询长度对应的编辑距离缩放因子（`adjust_score_log2(len)`），构建时算定。
     edit_scale: f64,
     /// BM25 词频饱和系数 k1。
     k1: f64,

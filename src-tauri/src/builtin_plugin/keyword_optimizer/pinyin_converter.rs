@@ -15,10 +15,16 @@ use super::input_source::{
     SOURCE_REFINED,
 };
 
+/// `pinyin.json` 的单条记录（汉字词条 → 拼音），仅本文件 `PINYIN` 初始化时反序列化。
+///
+/// 字段以 `#[serde(borrow)]` 直接借用 `include_str!` 的静态文本，不分配字符串；
+/// 因此要求源 JSON 中不出现转义序列，否则反序列化失败。
 #[derive(Deserialize)]
 struct PinyinItem<'a> {
+    /// 拼音串（如 "wei"）。
     #[serde(borrow)]
     pinyin: Cow<'a, str>,
+    /// 汉字词条；建表时只取首字符。
     #[serde(borrow)]
     word: Cow<'a, str>,
 }

@@ -234,17 +234,29 @@ fn log_corpus_stats(query: &str, scorer: &QueryScorer<'_>, stats: &CorpusStats) 
     );
 }
 
+/// 查询 bigram 的权重与当前关键词内的词频；仅限本文件的 `QueryScorer` 使用。
+///
+/// `idf` 在构建查询上下文时固定；`frequency` 是逐 keyword 复用的可写计数。
 struct QueryTerm {
+    /// 该 bigram 的 BM25 权重（idf），由 `CorpusStats::idf` 在构建查询上下文时算定。
     idf: f64,
+    /// 当前 keyword 内的出现次数（bigram 计数）；由 `subset_score` 本轮累加并在结束时清零。
     frequency: u32,
 }
 
-/// 只为胜出的关键词分配展示用的字符串和明细列表。
+/// 单个关键词的评分分量（不含候选固定偏移）；仅限本文件的 `QueryScorer` 使用。
+///
+/// 只为最终胜出的关键词保留一份，避免为每个 keyword 构造明细列表。
 struct KeywordScore {
+    /// 编辑距离基础分，含查询长度缩放，非负。
     edit: f64,
+    /// 长度比率调整（乘数），由输入长度与关键词长度之比经 log2 映射得到，范围 [0, 3]。
     length_ratio: f64,
+    /// 溢出惩罚（乘数），范围 [0.7, 1.0]。
     overflow: f64,
+    /// BM25 子集分（加项），非负。
     subset: f64,
+    /// KMP 首字符连续匹配 + 子串包含分（加项），非负。
     prefix_and_substring: f64,
 }
 
@@ -333,6 +345,9 @@ impl<'a> QueryScorer<'a> {
         }
     }
 
+    /// 计算单个候选项的匹配分，只为得分最高的关键词生成明细。
+    /// 参数：candidate - 搜索候选项（keywords / bias / id）。
+    /// 返回：携带总分与评分明细的 ScoredCandidate；全部 keyword 被容错门过滤时只保留固定偏移。
     fn score(&mut self, candidate: &SearchCandidate) -> ScoredCandidate {
         let mut best_score = -10000.0;
         let mut best = None;

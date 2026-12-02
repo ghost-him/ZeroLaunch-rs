@@ -23,6 +23,7 @@
     "core:window:allow-show",
     "core:window:allow-set-focus",
     "core:window:allow-hide",
+    "core:window:allow-destroy",
     "core:window:allow-set-position",
     "core:window:allow-unminimize",
     "core:window:allow-set-always-on-top",

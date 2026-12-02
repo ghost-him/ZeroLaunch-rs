@@ -1,5 +1,6 @@
 use crate::commands::bridge_error::{BridgeError, WithTraceId};
 use crate::core::config::exclusion_settings::ExclusionKind;
+use crate::ensure_setting_window;
 use crate::plugin_framework::inspector::InspectedQueryEvent;
 use crate::plugin_framework::ResultActionDto;
 use crate::plugin_framework::{ConfirmOutcome, ConfirmRequest, HostView, PluginView};
@@ -667,6 +668,19 @@ pub async fn bridge_hide_window(state: tauri::State<'_, Arc<AppState>>) -> Resul
     let trace_id = crate::utils::trace_id::generate_trace_id();
     tracing::Span::current().record("trace_id", trace_id.as_str());
     state.get_host_api().hide_window().await;
+    Ok(())
+}
+
+/// 懒创建设置窗口（已存在时直接复用），窗口保持隐藏。
+///
+/// 前端随后按鼠标所在显示器定位并显示；托盘与内置命令走后端展示路径。
+/// async：窗口构建必须从非主线程发起，同步命令在主线程等待事件循环会死锁。
+#[tauri::command]
+#[tracing::instrument(skip(app), fields(trace_id))]
+pub async fn bridge_ensure_settings_window(app: AppHandle) -> Result<(), BridgeError> {
+    let trace_id = crate::utils::trace_id::generate_trace_id();
+    tracing::Span::current().record("trace_id", trace_id.as_str());
+    ensure_setting_window(&app).with_trace_id(&trace_id)?;
     Ok(())
 }
 

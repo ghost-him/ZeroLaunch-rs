@@ -255,12 +255,14 @@ onMounted(async () => {
     })
   })
 
-  // 关闭按钮由后端 prevent_close 转到前端：先确认未保存修改，再隐藏窗口
-  // （设置窗口始终隐藏而不销毁，丢弃时会同步恢复表单，避免留下旧编辑）。
-  unlistenClose = await getCurrentWindow().onCloseRequested(async () => {
+  // 关闭按钮由后端 prevent_close 转到前端：先确认未保存修改，再销毁窗口。
+  // 设置窗口按需创建、关闭即回收其 WebView2 进程，下次打开重新创建。
+  unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
+    // 后端已阻止原生关闭，是否销毁由下面的确认结果决定
+    event.preventDefault()
     if (!await unsavedChanges.confirmDiscard()) return
-    await getCurrentWindow().hide().catch((error) => {
-      console.warn('[settings] 隐藏设置窗口失败', error)
+    await getCurrentWindow().destroy().catch((error) => {
+      console.warn('[settings] 销毁设置窗口失败', error)
     })
   })
 

@@ -32,6 +32,7 @@ use crate::core::config::bias_settings::{bias_settings_to_rules, BiasSettings};
 use crate::core::config::event::create_plugin_event_bus;
 use crate::core::config::{ConfigEvent, ConfigManager};
 use crate::core::i18n::I18nManager;
+use crate::ensure_setting_window;
 use crate::plugin_framework::inspector::Inspector;
 use crate::plugin_framework::plugin_manager::PluginManager;
 use crate::sdk::HostApi;
@@ -40,7 +41,9 @@ use crate::tray::TrayManager;
 use crate::updater::check_and_sync;
 use crate::utils::trace_id::generate_trace_id;
 use crate::utils::windows::is_foreground_fullscreen;
-use crate::window::{prepare_window_position, save_window_position_if_drag};
+use crate::window::{
+    prepare_window_position, save_window_position_if_drag, show_and_focus_settings_window,
+};
 
 /// 启动后延迟检查一次新版本。
 ///
@@ -764,8 +767,10 @@ fn spawn_app_command_consumer(
                 }
                 app_command::AppCommand::ShowSettings => {
                     let app_handle = state.get_main_handle();
-                    if let Some(window) = app_handle.get_webview_window("setting_window") {
-                        crate::window::show_and_focus_settings_window(&window);
+                    // 设置窗口按需创建：首次打开时才初始化其 WebView2。
+                    match ensure_setting_window(&app_handle) {
+                        Ok(window) => show_and_focus_settings_window(&window),
+                        Err(e) => warn!("{}", e),
                     }
                 }
                 app_command::AppCommand::RefreshCandidates => {

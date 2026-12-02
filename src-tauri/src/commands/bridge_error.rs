@@ -10,6 +10,7 @@ use crate::logging::LogArchiveError;
 use crate::plugin_framework::PluginManagerError;
 use crate::plugin_framework::SessionDispatcherError;
 use crate::plugin_market::MarketError;
+use crate::SettingsWindowError;
 
 /// 前后端通信统一错误类型。这个只可以用于前端后通信，不可以在内部模块使用该错误。内部模块的错误应该自己定义自己的错误。
 /// 用于所有 Tauri command 的 Err 变体，前端可据此展示用户友好的错误提示。
@@ -102,6 +103,18 @@ impl From<ConfigError> for BridgeError {
         };
         BridgeError {
             code,
+            message: e.to_string(),
+            details: Box::new(None),
+            component_id: None,
+            trace_id: String::new(),
+        }
+    }
+}
+
+impl From<SettingsWindowError> for BridgeError {
+    fn from(e: SettingsWindowError) -> Self {
+        BridgeError {
+            code: ErrorCode::InternalError,
             message: e.to_string(),
             details: Box::new(None),
             component_id: None,

@@ -18,7 +18,6 @@ use crate::state::app_state::AppState;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::App;
-use tauri::LogicalSize;
 use tauri::Manager;
 use tauri::WebviewUrl;
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -151,9 +150,6 @@ pub fn run() {
                 info!("正在初始化搜索栏窗口");
                 init_search_bar_window(app);
 
-                info!("正在初始化设置窗口");
-                init_setting_window(app.app_handle().clone());
-
                 info!("正在初始化系统托盘");
                 let show_tray_icon = app.state::<Arc<AppState>>().is_show_tray_icon();
                 let tray_manager = app
@@ -216,6 +212,7 @@ pub fn run() {
             crate::commands::bridge::bridge_exclude_options,
             crate::commands::bridge::bridge_exclude_candidate,
             crate::commands::bridge::bridge_hide_window,
+            crate::commands::bridge::bridge_ensure_settings_window,
             crate::commands::bridge::bridge_get_system_theme,
             // Bridge: 配置管理
             crate::commands::config_file::config_get_version,
@@ -338,32 +335,66 @@ fn init_search_bar_window(app: &mut App) {
     );
 }
 
-fn init_setting_window(app: tauri::AppHandle) {
-    // 标题由界面语言决定（与托盘菜单共用后端译表）；语言切换时由 bootstrap 刷新
+/// 设置窗口创建失败 —— 懒创建设置窗口时的构建错误。
+///
+/// 仅在窗口创建路径（`ensure_setting_window`）产生；由命令层转换为
+/// `BridgeError` 返回前端，或由 AppCommand 消费者记录日志。
+#[derive(Debug)]
+pub(crate) struct SettingsWindowError {
+    /// 底层错误描述（含 WebView2 / Win32 失败原因）。
+    message: String,
+}
+
+impl std::fmt::Display for SettingsWindowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "创建设置窗口失败: {}", self.message)
+    }
+}
+
+impl std::error::Error for SettingsWindowError {}
+
+/// 懒创建设置窗口（已存在时直接复用）。
+///
+/// 设置窗口不随应用启动预加载：启动即创建会多占一套 WebView2 进程，
+/// 并在开机高负载时与主窗口的 WebView2 冷启动抢资源、抢焦点。
+/// 调用方在需要展示设置页时先经本函数确保窗口存在（保持隐藏），再定位并显示。
+///
+/// 参数：app - 应用句柄。
+/// 返回：设置窗口句柄。
+/// 失败：窗口构建失败（WebView2 初始化异常等）。
+pub(crate) fn ensure_setting_window(
+    app: &tauri::AppHandle,
+) -> Result<tauri::WebviewWindow, SettingsWindowError> {
+    if let Some(window) = app.get_webview_window("setting_window") {
+        return Ok(window);
+    }
+
+    // 标题由界面语言决定（与托盘菜单共用后端译表）；语言切换时由 bootstrap 刷新。
     let title = bootstrap::setting_window_title(app.state::<Arc<AppState>>().inner());
-    tauri::async_runtime::spawn(async move {
-        let setting_window = Arc::new(
-            tauri::WebviewWindowBuilder::new(
-                &app,
-                "setting_window",
-                WebviewUrl::App("/setting_window.html".into()),
-            )
-            .title(title)
-            .visible(false)
-            // 开启拖放以支持「第三方插件管理」页拖拽安装插件（webview 级 onDragDropEvent 接收真实路径）
-            .drag_and_drop(true)
-            .build()
-            .expect("无法创建设置窗口"),
-        );
-        setting_window
-            .set_size(LogicalSize::new(1150, 650))
-            .expect("无法设置设置窗口大小");
-        // 关闭按钮不在后端直接隐藏：前端要先确认未保存的修改（或直接隐藏）。
-        // 这里只阻止窗口销毁，隐藏动作由前端收到 close-requested 后执行。
-        setting_window.on_window_event(|event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-            }
-        });
+    let window = tauri::WebviewWindowBuilder::new(
+        app,
+        "setting_window",
+        WebviewUrl::App("/setting_window.html".into()),
+    )
+    .title(title)
+    .visible(false)
+    // 创建时不得抢焦点：主窗口可能正在展示搜索栏/快速引导页。
+    .focused(false)
+    // 开启拖放以支持「第三方插件管理」页拖拽安装插件（webview 级 onDragDropEvent 接收真实路径）
+    .drag_and_drop(true)
+    .inner_size(1150.0, 650.0)
+    .build()
+    .map_err(|e| SettingsWindowError {
+        message: e.to_string(),
+    })?;
+
+    // 关闭按钮由前端确认未保存修改后调用 destroy 销毁（窗口不再隐藏复用）；
+    // 后端阻止默认关闭，避免跳过前端的确认流程。
+    window.on_window_event(|event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+        }
     });
+
+    Ok(window)
 }

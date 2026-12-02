@@ -94,6 +94,14 @@ export function bridgeHideWindow(): Promise<void> {
   return invokeCommand<void>('bridge_hide_window')
 }
 
+/**
+ * 懒创建设置窗口（已存在时直接复用），窗口保持隐藏。
+ * 调用方随后按鼠标所在显示器定位并显示。
+ */
+export function bridgeEnsureSettingsWindow(): Promise<void> {
+  return invokeCommand<void>('bridge_ensure_settings_window')
+}
+
 
 // ---- 配置管理 ----
 

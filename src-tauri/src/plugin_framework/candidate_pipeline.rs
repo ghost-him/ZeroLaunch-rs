@@ -1,6 +1,7 @@
 use crate::core::bias_rule::BiasRule;
 use crate::utils::{collapse_repeated_spaces, remove_version_number};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use tracing::info;
 use zerolaunch_plugin_api::config::Configurable;
@@ -65,11 +66,11 @@ impl CandidatePipeline {
     pub async fn collect(&self) -> CachedCandidateData {
         let mut raw: Vec<SearchCandidate> = Vec::new();
         for source in &self.data_sources {
-            let fetched = source.fetch_candidates().await;
+            let mut fetched = source.fetch_candidates().await;
             let count = fetched.get_candidates().len();
             // 每个数据源一行：线上排查「某类候选完全搜不到」时，先看它是否采集到。
             info!(component_id = %source.component_id(), count, "数据源采集完成");
-            raw.extend(fetched.get_candidates().iter().cloned());
+            raw.append(fetched.get_candidates_mut());
         }
         let raw_count = raw.len();
 
@@ -82,15 +83,10 @@ impl CandidatePipeline {
         let injectors: Vec<&dyn KeywordInjector> =
             self.keyword_injectors.iter().map(|a| a.as_ref()).collect();
 
-        let mut processed = Vec::with_capacity(raw.len());
-        for c in raw {
-            processed.push(self.process_candidate(c, &sorted, &injectors).await);
-        }
-
-        // 统一去重 + 分配 id（重建索引）
         let mut candidates = CachedCandidateData::new();
-        for c in processed {
-            candidates.add_candidate(c);
+        for candidate in raw {
+            let processed = self.process_candidate(candidate, &sorted, &injectors).await;
+            candidates.add_candidate(processed);
         }
         // 汇总一行：raw 与 deduped 的差值反映重复候选规模，是「候选存在但未进缓存」的关键证据。
         info!(
@@ -153,64 +149,42 @@ impl CandidatePipeline {
         // 完整展示名（含版本号）：保留进池供全名精确召回。
         let full_lower = collapse_repeated_spaces(&name.to_lowercase());
         // 最终关键词池（会随各层产物增长；作为精化层消费的累积上下文）。
-        let mut final_pool: Vec<String> = vec![base.clone(), full_lower];
-        // 各优化器的登记输出：component_id -> 该优化器产出的关键词。
-        // OptimizerOutput 消费者按 producer_id 精确取用。
-        let mut outputs: HashMap<String, Vec<String>> = HashMap::new();
-
+        let mut final_pool = vec![base, full_lower];
+        // 输出只追加：记录每个生产者的区间即可复用原词，同时保留重复项与顺序。
+        let mut outputs: HashMap<&str, Range<usize>> = HashMap::new();
         for optimizer in sorted {
-            // 判定输入：按声明的输入来源取词。
-            let produced: Vec<String> = match optimizer.input_source() {
-                KeywordInputSource::OriginalName => {
-                    // 原始展示名层：只跑一次原始名（不读累积池）。
-                    let out = optimizer.optimize(name).await;
-                    final_pool.extend(out.iter().cloned());
-                    out
-                }
-                KeywordInputSource::NormalizedBase => {
-                    // 归一化基层：只处理一次归一化基（幂等精化/拼音转换）。
-                    let out = optimizer.optimize(&base).await;
-                    final_pool.extend(out.iter().cloned());
-                    out
-                }
-                KeywordInputSource::Refined => {
-                    // 精化层：对当前最终池全体逐词变换（幂等精化器）。
-                    // 先快照当前池，避免 extend 与迭代借用冲突（优化器输出也入池）。
-                    let snapshot: Vec<String> = final_pool.clone();
-                    let mut out = Vec::new();
-                    for src in snapshot.iter() {
-                        out.extend(optimizer.optimize(src).await);
-                    }
-                    final_pool.extend(out.iter().cloned());
-                    out
-                }
+            let produced = match optimizer.input_source() {
+                KeywordInputSource::OriginalName => optimizer.optimize(name).await,
+                KeywordInputSource::NormalizedBase => optimizer.optimize(&final_pool[0]).await,
+                KeywordInputSource::Refined => Self::optimize_each(*optimizer, &final_pool).await,
                 KeywordInputSource::OptimizerOutput { producer_id } => {
-                    // 引用层：吃指定生产者优化器登记的输出。
-                    // 依赖序由 producer 先于消费者执行保证（priority 升序），
-                    // 缺产物视为配置错误：producer 未注册、未产出或 priority 逆序。
-                    let srcs = match outputs.get(&producer_id) {
-                        Some(v) => v.clone(),
+                    match outputs.get(producer_id.as_str()) {
+                        Some(range) => {
+                            Self::optimize_each(*optimizer, &final_pool[range.clone()]).await
+                        }
                         None => {
                             tracing::warn!(
                                 "keyword optimizer '{}' 引用 producer '{}' 无登记产物（producer 未注册/未产出/priority 逆序），本次为空输入",
-                                optimizer.component_id(),
-                                producer_id
+                                optimizer.component_id(), producer_id
                             );
                             Vec::new()
                         }
-                    };
-                    let mut out = Vec::new();
-                    for src in srcs.iter() {
-                        out.extend(optimizer.optimize(src).await);
                     }
-                    final_pool.extend(out.iter().cloned());
-                    out
                 }
             };
-            // 以本优化器 component_id 登记输出，供后续 OptimizerOutput 消费者引用。
-            outputs.insert(optimizer.component_id().to_string(), produced);
+            let start = final_pool.len();
+            final_pool.extend(produced);
+            outputs.insert(optimizer.component_id(), start..final_pool.len());
         }
         Self::deduplicate_keywords(final_pool)
+    }
+
+    async fn optimize_each(optimizer: &dyn KeywordOptimizer, inputs: &[String]) -> Vec<String> {
+        let mut produced = Vec::new();
+        for input in inputs {
+            produced.extend(optimizer.optimize(input).await);
+        }
+        produced
     }
 
     fn deduplicate_keywords(keywords: Vec<String>) -> Vec<String> {
@@ -368,35 +342,18 @@ mod tests {
             opts.iter().map(|o| o as &dyn KeywordOptimizer).collect();
         let out = CandidatePipeline::apply_keyword_optimizers("QQ音乐", &sorted).await;
 
-        // 归一化基恒在：qq音乐
-        assert!(out.contains(&"qq音乐".to_string()), "缺归一化基: {out:?}");
-        // OriginalName 层：只吃原始名一次 → QQ音乐-orig
-        assert!(
-            out.contains(&"QQ音乐-orig".to_string()),
-            "OriginalName 应作用于原始名: {out:?}"
-        );
-        // 生产者 b 吃归一化基 → qq音乐-prod
-        assert!(
-            out.contains(&"qq音乐-prod".to_string()),
-            "NormalizedBase 生产者应作用于归一化基: {out:?}"
-        );
-        // 消费者 c 只吃 b 的产物 → qq音乐-prod-cons
-        assert!(
-            out.contains(&"qq音乐-prod-cons".to_string()),
-            "OptimizerOutput 应消费生产者输出: {out:?}"
-        );
-        // 防污染断言：消费者只应吃生产者输出（-cons 只能出现在 -prod-cons 中，
-        // 不允许 -orig-cons / 单独 -cons 挂在基或其他产物上）。
-        assert!(
-            !out.iter()
-                .filter(|k| k.ends_with("-cons"))
-                .any(|k| !k.ends_with("-prod-cons")),
-            "消费者只应消费生产者输出: {out:?}"
-        );
-        // Refined 层吃最终池全体 → 应有各 -ref 变体；但 Refined 在 c 之后跑，见 refined 测试。
-        assert!(
-            out.iter().any(|k| k.ends_with("-ref")),
-            "Refined 应消费最终池: {out:?}"
+        assert_eq!(
+            out,
+            [
+                "qq音乐",
+                "QQ音乐-orig",
+                "qq音乐-prod",
+                "qq音乐-prod-cons",
+                "qq音乐-ref",
+                "QQ音乐-orig-ref",
+                "qq音乐-prod-ref",
+                "qq音乐-prod-cons-ref",
+            ]
         );
     }
 
@@ -410,18 +367,7 @@ mod tests {
         let sorted: Vec<&dyn KeywordOptimizer> =
             opts.iter().map(|o| o as &dyn KeywordOptimizer).collect();
         let out = CandidatePipeline::apply_keyword_optimizers("abc", &sorted).await;
-        // x 吃 [abc] → abc-x；y 吃 [abc, abc-x]（快照含 x 产物）→ abc-y, abc-x-y。
-        assert!(out.contains(&"abc-x".to_string()), "缺 x 产物: {out:?}");
-        assert!(out.contains(&"abc-y".to_string()), "缺 y 产物: {out:?}");
-        assert!(
-            out.contains(&"abc-x-y".to_string()),
-            "Refined 应按优先级吃到前序精化产物: {out:?}"
-        );
-        // 自身输出不回流到自身（x 不会产出 abc-x-x）。
-        assert!(
-            !out.iter().any(|k| k.contains("-x-x")),
-            "Refined 产物不应回流给自身: {out:?}"
-        );
+        assert_eq!(out, ["abc", "abc-x", "abc-y", "abc-x-y"]);
     }
 
     /// 归一化小写基对齐 legacy：base 去版本号（clean name），完整含版本名作增强进池。

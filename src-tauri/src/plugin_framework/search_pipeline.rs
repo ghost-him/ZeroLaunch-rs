@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::sync::Arc;
 use zerolaunch_plugin_api::{
     CachedCandidateData, CandidateId, ScoreBooster, ScoredCandidate, SearchCandidate, SearchEngine,
@@ -43,17 +44,21 @@ impl SearchPipeline {
         candidates: &CachedCandidateData,
         query: &str,
     ) -> Vec<ScoredCandidate> {
-        self.search_all(candidates, query)
-            .await
-            .into_iter()
-            .take(self.top_k)
-            .collect()
+        rank_results(self.score_candidates(candidates, query).await, self.top_k)
     }
 
     /// 执行全量搜索（不截断 top_k），供调试详情等需要观察完整排序的场景使用。
     /// 参数：candidates - 候选项缓存；query - 已预处理的查询词。
     /// 返回：按分数降序排列的完整 ScoredCandidate 列表。
     pub async fn search_all(
+        &self,
+        candidates: &CachedCandidateData,
+        query: &str,
+    ) -> Vec<ScoredCandidate> {
+        rank_results(self.score_candidates(candidates, query).await, usize::MAX)
+    }
+
+    async fn score_candidates(
         &self,
         candidates: &CachedCandidateData,
         query: &str,
@@ -75,8 +80,6 @@ impl SearchPipeline {
             booster.boost(&mut scored, candidates, query).await;
         }
 
-        // total_cmp：NaN 分数（异常引擎/增强器产出）不 panic，按 NaN 最大排序兜底。
-        scored.sort_by(|a, b| b.score.total_cmp(&a.score));
         scored
     }
 
@@ -98,6 +101,41 @@ impl SearchPipeline {
         }
     }
 }
+
+/// 由分数确定入选门槛，边界同分时按增强器返回的原始顺序取足名额。
+fn rank_results(mut scored: Vec<ScoredCandidate>, limit: usize) -> Vec<ScoredCandidate> {
+    let descending = |a: &ScoredCandidate, b: &ScoredCandidate| b.score.total_cmp(&a.score);
+    if limit == 0 {
+        return Vec::new();
+    }
+    // 取全量或大半结果时，直接稳定排序可省去门槛查找与额外分配。
+    if limit > scored.len() / 2 {
+        scored.sort_by(descending);
+        scored.truncate(limit);
+        return scored;
+    }
+    if scored.is_sorted_by(|a, b| descending(a, b).is_le()) {
+        return scored.into_iter().take(limit).collect();
+    }
+
+    let mut scores: Vec<_> = scored.iter().map(|item| item.score).collect();
+    let (above, cutoff, _) = scores.select_nth_unstable_by(limit - 1, |a, b| b.total_cmp(a));
+    let mut ties_left = 1 + above.iter().filter(|s| s.total_cmp(cutoff).is_eq()).count();
+    let mut selected = Vec::with_capacity(limit);
+    for item in scored {
+        match item.score.total_cmp(cutoff) {
+            Ordering::Greater => selected.push(item),
+            Ordering::Equal if ties_left > 0 => {
+                ties_left -= 1;
+                selected.push(item);
+            }
+            _ => {}
+        }
+    }
+    selected.sort_by(descending);
+    selected
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +146,39 @@ mod tests {
     };
     use zerolaunch_plugin_api::services::icon_request::IconRequest;
     use zerolaunch_plugin_api::{ExecutionTarget, SearchCandidate};
+
+    #[test]
+    fn top_k_matches_stable_full_sort_at_every_cutoff() {
+        let scores = [
+            3.0,
+            f64::NAN,
+            -0.0,
+            3.0,
+            0.0,
+            -f64::NAN,
+            f64::INFINITY,
+            3.0,
+            f64::NEG_INFINITY,
+        ];
+        let scored: Vec<_> = scores
+            .iter()
+            .enumerate()
+            .map(|(i, &score)| ScoredCandidate {
+                candidate_id: (scores.len() - i) as CandidateId,
+                score,
+                detailed_score: Vec::new(),
+            })
+            .collect();
+        let mut expected = scored.clone();
+        expected.sort_by(|a, b| b.score.total_cmp(&a.score));
+        for limit in 0..=scores.len() + 1 {
+            let result = rank_results(scored.clone(), limit);
+            assert!(result
+                .iter()
+                .map(|c| c.candidate_id)
+                .eq(expected.iter().take(limit).map(|c| c.candidate_id)));
+        }
+    }
 
     /// 无引擎管道：候选零分透传，增强器 boost 仍生效并决定排序。
     #[tokio::test]

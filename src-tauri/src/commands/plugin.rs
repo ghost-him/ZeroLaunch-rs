@@ -53,15 +53,9 @@ pub async fn plugin_get_manifest(
 /// manifest 为 None 即内置插件（无 manifest 文件），前端据此隐藏第三方专属字段。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PluginDetail {
-    /// 插件基础视图：元数据 + 运行状态 + 启用态 + 优先级（与 plugin_list 同口径）。
+    /// 插件基础视图：元数据 + 运行状态 + 启用态 + 优先级 + 触发信息（与 plugin_list 同口径）。
     #[serde(flatten)]
     pub info: PluginInfo,
-    /// 触发词列表（插件唤起关键字，来自 PluginMetadata）。
-    #[serde(rename = "triggerKeywords")]
-    pub trigger_keywords: Vec<String>,
-    /// 动态触发说明：无触发词时说明满足什么输入的插件会被命中（可空）。
-    #[serde(rename = "triggerDescription")]
-    pub trigger_description: Option<String>,
     /// 支持的操作系统列表。
     #[serde(rename = "supportedOs")]
     pub supported_os: Vec<String>,
@@ -102,8 +96,6 @@ pub async fn plugin_get_detail(
 
     Ok(PluginDetail {
         info,
-        trigger_keywords: metadata.trigger_keywords.clone(),
-        trigger_description: metadata.trigger_description.clone(),
         supported_os: metadata.supported_os.clone(),
         manifest: pm.get_manifest(&plugin_id),
     })

@@ -21,17 +21,28 @@
         @update:model-value="emit('update:modelValue', $event)"
       />
     </div>
+    <n-button
+      v-if="field.link"
+      class="field-link"
+      size="tiny"
+      text
+      type="primary"
+      @click="onLinkClick"
+    >
+      {{ resolveText(field.link.label) }}
+    </n-button>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, watch, inject } from 'vue'
 import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { resolveText } from '../../i18n'
-import { NAlert } from 'naive-ui'
+import { NAlert, NButton } from 'naive-ui'
 import { getFieldRenderInfo } from '../../utils/schemaTypes'
 import type { FieldConfig } from '../../utils/schemaTypes'
+import { FIELD_REVEAL_KEY } from '../../utils/fieldReveal'
 import TextField from './fields/TextField.vue'
 import NumberField from './fields/NumberField.vue'
 import BooleanField from './fields/BooleanField.vue'
@@ -59,6 +70,14 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: unknown): void
 }>()
 const { t } = useI18n()
+const reveal = inject(FIELD_REVEAL_KEY, null)
+
+/** 字段跳转：确认未保存修改后切到目标组件所属分类。 */
+async function onLinkClick(): Promise<void> {
+  const link = props.field.link
+  if (!link || !reveal) return
+  await reveal.navigateToComponent(link.component)
+}
 
 /** 通过 schema 工具集中解析字段渲染器和不支持原因。 */
 const renderInfo = computed(() => getFieldRenderInfo(props.field))
@@ -120,5 +139,8 @@ watch(unsupportedReason, (reason) => {
 .field-control {
   display: flex;
   flex-direction: column;
+}
+.field-link {
+  align-self: flex-start;
 }
 </style>

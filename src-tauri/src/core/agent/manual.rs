@@ -649,6 +649,7 @@ mod tests {
             action: None,
             detail_action: None,
             drop: None,
+            link: None,
         }
     }
 

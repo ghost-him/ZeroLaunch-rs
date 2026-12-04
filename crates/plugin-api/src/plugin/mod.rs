@@ -10,7 +10,7 @@ pub use types::{
     ActionExecutor, CandidateId, DataSource, ExecutionContext, ExecutionError, ExecutionTarget,
     KeywordInjector, KeywordInputSource, KeywordOptimizer, ListItem, PanelInteraction,
     PanelKeyAction, PanelKeyBinding, PanelQueryTrigger, PluginContext, PluginError, PluginKind,
-    PluginMetadata, PluginMode, Query, QueryChannel, QueryResponse, QueryRevisionGate,
-    RegistrationError, ResultAction, ScoreBooster, ScoreDetail, ScoreDetailKind, ScoredCandidate,
-    SearchCandidate, SearchEngine, TargetType,
+    PluginMetadata, PluginMode, PluginTrigger, Query, QueryChannel, QueryResponse,
+    QueryRevisionGate, RegistrationError, ResultAction, ScoreBooster, ScoreDetail, ScoreDetailKind,
+    ScoredCandidate, SearchCandidate, SearchEngine, TargetType,
 };

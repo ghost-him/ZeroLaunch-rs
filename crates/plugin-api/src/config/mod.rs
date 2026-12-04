@@ -13,6 +13,7 @@ pub use component_type::ComponentType;
 pub use configurable::Configurable;
 pub use error::ConfigError;
 pub use setting_def::{
-    CommitPolicy, DropSpec, FieldUiMetadata, PathMode, PrimitiveType, SchemaKind, SchemaNode,
-    SettingDefinition, SettingsContribution, VisibleWhen, WidgetHint, SETTINGS_SCHEMA_VERSION,
+    CommitPolicy, DropSpec, FieldLink, FieldUiMetadata, PathMode, PrimitiveType, SchemaKind,
+    SchemaNode, SettingDefinition, SettingsContribution, VisibleWhen, WidgetHint,
+    SETTINGS_SCHEMA_VERSION,
 };

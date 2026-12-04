@@ -39,6 +39,9 @@ scope: "tool:read(crates/plugin-protocol/**), tool:edit(crates/plugin-protocol/*
 `triggerDescription` 可选 —— 无触发词、判定由 `Plugin::match_query` 自定义实现的行内插件（如网址/路径形态检测器）
 **应当** 在此用一句自然语言说明满足什么形态的输入会被命中（如「输入形如网址时自动命中」），
 宿主仅把它透传到设置页展示（解释该插件为何没有触发词），不参与路由判定。
+`triggerExample` 可选 —— 一条用户可直接照抄的完整输入（如 `= 1+1`、`fy hello`），
+**按用户实际键入的内容填写**，不要为满足宿主提交规则自行补尾随空格：宿主在投影 `PluginInfo` 时按路由规则补全
+（行内且无触发词的形态检测器示例会补一个尾随空格，其余原样保留），设置页据此展示与复制。
 schema 用 `PluginMode` 枚举，取值非法同样解析失败。宿主解析清单后**直接构造**插件级元数据（`PluginMetadata`，
 图标取 `[icon]` 段），**不向插件进程索取**——协议中没有 `plugin/get_metadata` 方法，插件进程侧无需实现
 `Plugin::metadata()`（宿主侧方法，有默认实现，返回值宿主不读）。

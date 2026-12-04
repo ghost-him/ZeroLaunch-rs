@@ -294,6 +294,20 @@ pub struct DropSpec {
     pub pattern_field: Option<String>,
 }
 
+/// 字段跳转声明 — 在字段旁渲染跳转按钮，点击切到目标设置组件所属的分类。
+///
+/// 仅由 `FieldUiMetadata::link` 携带；前端按目标组件 id 解析其所在分类，
+/// 不定位具体字段。用于「本字段依赖另一处配置」的引导（如先配置模型再选择模型）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FieldLink {
+    /// 目标设置组件 id；前端据此找到所属侧栏分类。
+    #[serde(rename = "component", default)]
+    pub component: String,
+    /// 按钮文案（i18n key），由前端解析。
+    #[serde(rename = "label", default)]
+    pub label: String,
+}
+
 /// 字段 UI 元数据 — 描述前端如何渲染和展示一个配置字段。
 ///
 /// 通过 `pointer`（JSON Pointer 格式）关联到 `SettingsContribution.properties` 中的 schema 节点。
@@ -346,6 +360,9 @@ pub struct FieldUiMetadata {
     /// 拖放投放声明。None 表示本字段不接受拖放。
     #[serde(rename = "drop", default)]
     pub drop: Option<DropSpec>,
+    /// 字段跳转声明。Some 时前端在字段旁渲染跳转按钮，点击切到目标组件所属分类。
+    #[serde(rename = "link", default)]
+    pub link: Option<FieldLink>,
 }
 
 fn default_true() -> bool {
@@ -910,6 +927,7 @@ mod tests {
                 action: None,
                 detail_action: None,
                 drop: None,
+                link: None,
             },
         }])
         .unwrap();
@@ -938,6 +956,7 @@ mod tests {
                 action: None,
                 detail_action: None,
                 drop: None,
+                link: None,
             },
         }]);
         assert!(result.is_err());
@@ -972,6 +991,7 @@ mod tests {
                 action: None,
                 detail_action: None,
                 drop: None,
+                link: None,
             },
         }])
         .unwrap();
@@ -995,6 +1015,7 @@ mod tests {
             action: None,
             detail_action: None,
             drop: None,
+            link: None,
         }
     }
 

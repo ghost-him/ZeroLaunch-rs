@@ -11,7 +11,8 @@ use zerolaunch_plugin_api::host::{OpenTarget, PluginHandle};
 use zerolaunch_plugin_api::services::IconRequest;
 use zerolaunch_plugin_api::{
     PanelInteraction, PanelKeyAction, PanelKeyBinding, Plugin, PluginContext, PluginError,
-    PluginKind, PluginMetadata, PluginMode, Query, QueryChannel, QueryResponse, ResultAction,
+    PluginKind, PluginMetadata, PluginMode, PluginTrigger, Query, QueryChannel, QueryResponse,
+    ResultAction,
 };
 
 use super::{committed_input, PANEL_TYPE};
@@ -66,10 +67,11 @@ impl PathDetectPlugin {
                 version: String::new(),
                 description: t_key!("path-detect", "description").to_string(),
                 author: String::new(),
-                // 触发词留空：路径形态无法用静态触发词表达，判定由 match_query 自定义实现。
-                trigger_keywords: Vec::new(),
-                // 无触发词，故给出动态触发说明，供设置页解释该插件何时生效
-                trigger_description: Some(t_key!("path-detect", "triggerDescription").to_string()),
+                // 路径形态无法用静态触发词表达：无关键词，改用动态说明解释何时命中
+                trigger: PluginTrigger::Description {
+                    description: t_key!("path-detect", "triggerDescription").to_string(),
+                },
+                trigger_example: Some(r"C:\Windows".to_string()),
                 supported_os: vec!["windows".to_string()],
                 // 路由优先级：数值小者优先（与搜索管道/组件排序约定一致）
                 priority: 10,

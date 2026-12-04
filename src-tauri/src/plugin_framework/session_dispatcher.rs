@@ -569,7 +569,7 @@ impl SessionDispatcher {
             if meta.mode != PluginMode::Panel || !self.is_plugin_enabled(&meta.id) {
                 continue;
             }
-            let mut keywords = meta.trigger_keywords.clone();
+            let mut keywords = meta.trigger.keywords().to_vec();
             if !keywords.iter().any(|k| k.eq_ignore_ascii_case(&meta.name)) {
                 keywords.push(meta.name.clone());
             }
@@ -902,7 +902,7 @@ impl SessionDispatcher {
         let pending = candidates.into_iter().map(|(priority, metadata, plugin)| {
             Box::pin(async move {
                 let matched = plugin
-                    .match_query(raw_query, &metadata.trigger_keywords)
+                    .match_query(raw_query, metadata.trigger.keywords())
                     .await;
                 (priority, metadata, matched)
             })
@@ -931,11 +931,11 @@ impl SessionDispatcher {
 
         let (priority, metadata) = hits.into_iter().next()?;
         let (search_term, match_model) =
-            match keyword_trigger_match(&metadata.trigger_keywords, raw_query) {
+            match keyword_trigger_match(metadata.trigger.keywords(), raw_query) {
                 Some(rest) => (
                     rest.to_string(),
                     InputMatch::Keywords {
-                        trigger_keywords: metadata.trigger_keywords.clone(),
+                        trigger_keywords: metadata.trigger.keywords().to_vec(),
                     },
                 ),
                 None => (raw_query.to_string(), InputMatch::Custom),
@@ -2014,7 +2014,7 @@ impl SessionDispatcher {
         // 热键唤醒无路由裁决：按插件声明的触发词下发前端镜像谓词（声明为空则无谓词）。
         let trigger_keywords = meta
             .as_ref()
-            .map(|m| m.trigger_keywords.clone())
+            .map(|m| m.trigger.keywords().to_vec())
             .unwrap_or_default();
         let input_match =
             (!trigger_keywords.is_empty()).then_some(InputMatch::Keywords { trigger_keywords });
@@ -2277,7 +2277,9 @@ mod tests {
     };
     use zerolaunch_plugin_api::mock::helpers::mock_platform_services;
     use zerolaunch_plugin_api::mock::*;
-    use zerolaunch_plugin_api::plugin::{PanelInteraction, PanelKeyAction, PanelKeyBinding};
+    use zerolaunch_plugin_api::plugin::{
+        PanelInteraction, PanelKeyAction, PanelKeyBinding, PluginTrigger,
+    };
     use zerolaunch_plugin_api::services::resource::AppResourceService;
     use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
     use zerolaunch_plugin_api::services::theme::{Theme, ThemeProvider};
@@ -2365,8 +2367,10 @@ mod tests {
                     version: "0.1.0".to_string(),
                     description: "测试桩".to_string(),
                     author: "test".to_string(),
-                    trigger_keywords: vec![trigger.to_string()],
-                    trigger_description: None,
+                    trigger: PluginTrigger::Keywords {
+                        keywords: vec![trigger.to_string()],
+                    },
+                    trigger_example: None,
                     supported_os: Vec::new(),
                     priority: 0,
                     kind: PluginKind::Builtin,
@@ -2568,7 +2572,7 @@ mod tests {
         let mut detector_like = TriggerStubPlugin::with_custom_matcher("url", true);
         detector_like.metadata.id = "detector-like".to_string();
         detector_like.metadata.priority = 1;
-        detector_like.metadata.trigger_keywords.clear();
+        detector_like.metadata.trigger = PluginTrigger::None;
         let detector_like = Arc::new(detector_like);
         dispatcher.register_plugin(detector_like.clone(), detector_like.metadata_arc(), true);
 
@@ -2635,8 +2639,10 @@ mod tests {
                     version: "0.1.0".to_string(),
                     description: "热键唤醒测试".to_string(),
                     author: "test".to_string(),
-                    trigger_keywords: vec!["test.panel".to_string()],
-                    trigger_description: None,
+                    trigger: PluginTrigger::Keywords {
+                        keywords: vec!["test.panel".to_string()],
+                    },
+                    trigger_example: None,
                     supported_os: Vec::new(),
                     priority: 0,
                     kind: PluginKind::Builtin,
@@ -2887,8 +2893,10 @@ mod tests {
                     version: "0.1.0".to_string(),
                     description: "路由测试桩".to_string(),
                     author: "test".to_string(),
-                    trigger_keywords: vec![trigger.to_string()],
-                    trigger_description: None,
+                    trigger: PluginTrigger::Keywords {
+                        keywords: vec![trigger.to_string()],
+                    },
+                    trigger_example: None,
                     supported_os: Vec::new(),
                     priority: 0,
                     kind: PluginKind::Builtin,

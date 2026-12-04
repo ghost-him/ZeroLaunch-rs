@@ -9,6 +9,7 @@ import type {
   FieldAction,
   DetailActionDef,
   DropSpec,
+  FieldLink,
   SettingsContribution,
   VisibleWhen,
 } from '../bridge/contract'
@@ -33,6 +34,8 @@ export interface FieldConfig {
   widget: WidgetHint | null
   action: FieldAction | null
   detailAction: DetailActionDef | null
+  /** 字段跳转声明；null 表示不渲染跳转按钮。 */
+  link: FieldLink | null
   /** 敏感字段：渲染层改用密码框，值本身仍按单一真值流转（不做遮罩回填）。 */
   sensitive: boolean
   /** 拖放投放声明；null 表示本字段不接受拖放（标量 path 字段由 widget 推断，不读此字段）。 */
@@ -55,6 +58,8 @@ export interface FieldDef {
   editable: boolean
   action: FieldAction | null
   detailAction: DetailActionDef | null
+  /** 字段跳转声明；null 表示不渲染跳转按钮。 */
+  link: FieldLink | null
   /** 敏感字段：渲染层改用密码框，值本身仍按单一真值流转。 */
   sensitive: boolean
 }
@@ -93,6 +98,7 @@ export function buildFieldConfigs(contribution: SettingsContribution): FieldConf
         widget: metadata.widget ?? null,
         action: metadata.action ?? null,
         detailAction: metadata.detailAction ?? null,
+        link: metadata.link ?? null,
         sensitive: metadata.sensitive === true,
         drop: metadata.drop ?? null,
       }
@@ -339,6 +345,7 @@ export function getArrayItemFieldConfig(field: FieldConfig): FieldConfig | null 
     widget: itemWidget,
     action: null,
     detailAction: null,
+    link: null,
   }
 }
 
@@ -510,6 +517,7 @@ export function getObjectFieldDefs(schema: SchemaNode, includeHidden = false): F
         editable: !ui.readOnly,
         action: ui.action ?? null,
         detailAction: ui.detailAction ?? null,
+        link: ui.link ?? null,
         sensitive: ui.sensitive === true,
       }
     })
@@ -577,6 +585,7 @@ export function fieldDefToConfig(fd: FieldDef, parentReadOnly = false): FieldCon
     widget: fd.widget,
     action: fd.action,
     detailAction: fd.detailAction,
+    link: fd.link,
     sensitive: fd.sensitive,
     drop: null,
   }

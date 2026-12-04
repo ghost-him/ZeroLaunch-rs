@@ -1,13 +1,15 @@
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { cursorPosition, monitorFromPoint } from '@tauri-apps/api/window'
 import { PhysicalPosition } from '@tauri-apps/api/dpi'
-import { bridgeHideWindow } from '@/bridge/commands'
+import { bridgeEnsureSettingsWindow, bridgeHideWindow } from '@/bridge/commands'
 
 export function useSettings() {
   async function openSettings() {
     // 先隐藏搜索主窗口，否则 alwaysOnTop 会使设置窗口被遮挡
     await bridgeHideWindow()
 
+    // 设置窗口按需创建（已存在则直接复用），创建后保持隐藏
+    await bridgeEnsureSettingsWindow()
     const win = await WebviewWindow.getByLabel('setting_window')
     if (!win) return
 

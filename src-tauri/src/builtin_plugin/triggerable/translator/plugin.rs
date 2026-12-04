@@ -11,8 +11,8 @@ use zerolaunch_plugin_api::host::PluginHandle;
 use zerolaunch_plugin_api::services::IconRequest;
 use zerolaunch_plugin_api::{
     PanelInteraction, PanelKeyAction, PanelKeyBinding, PanelQueryTrigger, Plugin, PluginContext,
-    PluginError, PluginKind, PluginMetadata, PluginMode, Query, QueryChannel, QueryResponse,
-    ResultAction,
+    PluginError, PluginKind, PluginMetadata, PluginMode, PluginTrigger, Query, QueryChannel,
+    QueryResponse, ResultAction,
 };
 
 use crate::core::config::setting_builders::SchemaBuilder;
@@ -154,8 +154,10 @@ impl TranslatorPlugin {
                 version: String::new(),
                 description: t_key!("translator", "description").to_string(),
                 author: String::new(),
-                trigger_keywords: vec!["fy".into(), "tr".into(), "翻译".into()],
-                trigger_description: None,
+                trigger: PluginTrigger::Keywords {
+                    keywords: vec!["fy".into(), "tr".into(), "翻译".into()],
+                },
+                trigger_example: Some("fy hello".to_string()),
                 supported_os: vec![
                     "windows".to_string(),
                     "macos".to_string(),

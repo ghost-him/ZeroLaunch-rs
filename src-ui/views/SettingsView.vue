@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, provide } from 'vue'
+import { ref, computed, onMounted, onUnmounted, provide, nextTick } from 'vue'
 import { NButton, NSpin, NText, useNotification } from 'naive-ui'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import SettingsSidebar from '../components/settings/SettingsSidebar.vue'
@@ -103,6 +103,7 @@ import { formatErrorMessage, formatErrorTitle } from '../utils/errors'
 import { FIELD_REVEAL_KEY, type FieldRevealTarget } from '../utils/fieldReveal'
 import { UNSAVED_CHANGES_KEY } from '../utils/unsavedChanges'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
+import { dismissBootSplash } from '../utils/bootSplash'
 import type { ComponentInfo, HelpNavigation } from '../bridge/contract'
 
 const configStore = useConfigStore()
@@ -190,7 +191,22 @@ function requestReveal(componentId: string, fieldKey: string): boolean {
   return category !== undefined
 }
 
-provide(FIELD_REVEAL_KEY, { target: revealTarget, request: requestReveal, consume: clearReveal })
+/**
+ * 字段跳转：切到目标组件所属分类，不定位具体字段。
+ * 存在未保存修改时先确认丢弃，取消则留在当前分类。
+ * 参数：componentId - 目标组件 id。
+ * 返回：是否找到可显示该组件的分类。
+ */
+async function navigateToComponent(componentId: string): Promise<boolean> {
+  const category = categoryByComponent.value.get(componentId)
+  if (!category) return false
+  if (category.key !== selectedId.value && !await unsavedChanges.confirmDiscard()) return false
+  clearReveal()
+  selectedId.value = category.key
+  return true
+}
+
+provide(FIELD_REVEAL_KEY, { target: revealTarget, request: requestReveal, navigateToComponent, consume: clearReveal })
 
 const selectedCategory = computed(() => {
   if (!selectedId.value) return null
@@ -211,6 +227,9 @@ async function init() {
     loadErr.value = formatErrorMessage(e)
   } finally {
     loading.value = false
+    // 真实界面渲染完成后再撤掉启动占位动画，避免露白帧
+    await nextTick()
+    dismissBootSplash()
   }
 }
 
@@ -255,9 +274,11 @@ onMounted(async () => {
     })
   })
 
-  // 关闭按钮由后端 prevent_close 转到前端：先确认未保存修改，再隐藏窗口
-  // （设置窗口始终隐藏而不销毁，丢弃时会同步恢复表单，避免留下旧编辑）。
-  unlistenClose = await getCurrentWindow().onCloseRequested(async () => {
+  // 关闭按钮由后端 prevent_close 转到前端：先确认未保存修改，再隐藏窗口。
+  // 首次打开时按需创建，之后关闭仅隐藏复用；再次打开无需重建 WebView2。
+  unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
+    // 后端已阻止原生关闭；窗口保留复用，同时阻止前端封装默认的 destroy
+    event.preventDefault()
     if (!await unsavedChanges.confirmDiscard()) return
     await getCurrentWindow().hide().catch((error) => {
       console.warn('[settings] 隐藏设置窗口失败', error)

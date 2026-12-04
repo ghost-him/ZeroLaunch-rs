@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use notify::{RecursiveMode, Watcher};
 use parking_lot::RwLock;
 use tracing::{info, warn};
-use zerolaunch_plugin_api::plugin::{PluginKind, PluginMetadata, PluginMode};
+use zerolaunch_plugin_api::plugin::{PluginKind, PluginMetadata, PluginMode, PluginTrigger};
 use zerolaunch_plugin_protocol::Manifest;
 
 use crate::icon::{mime_from_extension, to_data_url, MAX_ICON_BYTES};
@@ -258,14 +258,27 @@ impl PluginHostManager {
 /// 参数：plugin_dir - 安装目录（读取 [icon] 文件用）；manifest - 已解析清单。
 /// 返回：插件级元数据，kind 恒为 ThirdParty。
 pub(crate) fn metadata_from_manifest(plugin_dir: &Path, manifest: &Manifest) -> PluginMetadata {
+    let trigger = PluginTrigger::from_parts(
+        manifest.plugin.trigger_keywords.clone(),
+        manifest.plugin.trigger_description.clone(),
+    );
+    // 关键词与触发说明互斥：归一化丢弃说明时提示作者，避免以为说明会生效。
+    if matches!(trigger, PluginTrigger::Keywords { .. })
+        && manifest.plugin.trigger_description.is_some()
+    {
+        warn!(
+            plugin_id = %manifest.plugin.id,
+            "插件清单同时声明 triggerKeywords 与 triggerDescription：说明已忽略（两者互斥）"
+        );
+    }
     let metadata = PluginMetadata {
         id: manifest.plugin.id.clone(),
         name: manifest.plugin.name.clone(),
         version: manifest.plugin.version.clone(),
         description: manifest.plugin.description.clone(),
         author: manifest.plugin.author.clone(),
-        trigger_keywords: manifest.plugin.trigger_keywords.clone(),
-        trigger_description: manifest.plugin.trigger_description.clone(),
+        trigger,
+        trigger_example: manifest.plugin.trigger_example.clone(),
         supported_os: manifest.plugin.supported_os.clone(),
         priority: manifest.plugin.priority,
         // 第三方插件由宿主强制标注

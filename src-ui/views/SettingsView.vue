@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, provide } from 'vue'
+import { ref, computed, onMounted, onUnmounted, provide, nextTick } from 'vue'
 import { NButton, NSpin, NText, useNotification } from 'naive-ui'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import SettingsSidebar from '../components/settings/SettingsSidebar.vue'
@@ -103,6 +103,7 @@ import { formatErrorMessage, formatErrorTitle } from '../utils/errors'
 import { FIELD_REVEAL_KEY, type FieldRevealTarget } from '../utils/fieldReveal'
 import { UNSAVED_CHANGES_KEY } from '../utils/unsavedChanges'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges'
+import { dismissBootSplash } from '../utils/bootSplash'
 import type { ComponentInfo, HelpNavigation } from '../bridge/contract'
 
 const configStore = useConfigStore()
@@ -226,6 +227,9 @@ async function init() {
     loadErr.value = formatErrorMessage(e)
   } finally {
     loading.value = false
+    // 真实界面渲染完成后再撤掉启动占位动画，避免露白帧
+    await nextTick()
+    dismissBootSplash()
   }
 }
 

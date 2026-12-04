@@ -6,6 +6,7 @@ import { useThemeStore } from './stores/theme-store'
 import { useAssistantStore } from './stores/assistant-store'
 import { usePluginManager } from './composables/usePluginManager'
 import { installFrontendErrorLogger } from './utils/frontend-logger'
+import { dismissBootSplash } from './utils/bootSplash'
 import './styles/variables.css'
 import './styles/transitions.css'
 
@@ -33,6 +34,8 @@ async function init() {
 
 init().catch((e) => {
   console.error('[settings-main] Failed to initialize app:', e)
+  // 初始化失败也要撤掉占位动画，否则用户只看到转圈、看不到错误
+  dismissBootSplash()
   reportFrontendIssue(
     `初始化失败: ${e instanceof Error ? e.message : String(e)}`,
     e instanceof Error ? e.stack : undefined,

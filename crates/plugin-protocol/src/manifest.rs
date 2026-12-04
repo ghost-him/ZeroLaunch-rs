@@ -54,6 +54,10 @@ pub struct PluginSection {
     /// 用于设置页展示与 AI 助手的设置说明书（解释该插件为何没有触发词），不参与路由判定。
     #[serde(default, rename = "triggerDescription")]
     pub trigger_description: Option<String>,
+    /// 完整输入示例（可选）：一条用户可直接照抄的输入（如 `= 1+1`、`fy hello`），
+    /// 用于设置页插件条目下的触发说明，不参与路由判定。
+    #[serde(default, rename = "triggerExample")]
+    pub trigger_example: Option<String>,
     /// 支持的操作系统标识（如 `["windows"]`）
     #[serde(rename = "supportedOs")]
     pub supported_os: Vec<String>,

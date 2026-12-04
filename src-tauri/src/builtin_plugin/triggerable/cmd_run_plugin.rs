@@ -9,8 +9,8 @@ use zerolaunch_plugin_api::keyword_trigger_match;
 use zerolaunch_plugin_api::services::shell::CommandRunMode;
 use zerolaunch_plugin_api::services::IconRequest;
 use zerolaunch_plugin_api::{
-    ListItem, Plugin, PluginContext, PluginError, PluginKind, PluginMetadata, PluginMode, Query,
-    QueryResponse, ResultAction, TargetType,
+    ListItem, Plugin, PluginContext, PluginError, PluginKind, PluginMetadata, PluginMode,
+    PluginTrigger, Query, QueryResponse, ResultAction, TargetType,
 };
 
 use crate::core::config::setting_builders::SchemaBuilder;
@@ -73,8 +73,10 @@ impl CmdRunPlugin {
                 version: String::new(),
                 description: t_key!("cmd-run", "description").to_string(),
                 author: String::new(),
-                trigger_keywords: vec![TRIGGER.to_string()],
-                trigger_description: None,
+                trigger: PluginTrigger::Keywords {
+                    keywords: vec![TRIGGER.to_string()],
+                },
+                trigger_example: Some("> ipconfig".to_string()),
                 supported_os: vec!["windows".to_string()],
                 priority: 50,
                 kind: PluginKind::Builtin,

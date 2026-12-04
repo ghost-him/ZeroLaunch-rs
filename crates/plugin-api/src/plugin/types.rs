@@ -678,6 +678,91 @@ pub struct ResultAction {
     pub shortcut_key: String,
 }
 
+/// 插件触发方式 —— 关键词与动态说明互斥，结构上排除「两者同时声明」。
+///
+/// - `Keywords`：行内形态为路由触发词；面板形态为候选搜索关键字。
+///   宿主把它随判定请求交给插件（`Plugin::match_query` 的 `declared_trigger_keywords`），
+///   命中「触发词 + 空格」后取剩余内容，否则取原始输入。
+/// - `Description`：无触发词、由插件自定义 `match_query` 判定，用一句自然语言说明
+///   满足什么形态的输入会被命中（如"输入形如网址时"）；仅用于展示与 AI 说明书。
+/// - `None`：既无触发词也无说明（如热键唤醒的面板插件）。
+///
+/// 序列化带 `kind` 判别标签：`{"kind":"keywords","keywords":[...]}` /
+/// `{"kind":"description","description":"..."}` / `{"kind":"none"}`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PluginTrigger {
+    /// 触发关键词（非空时才用本变体）。
+    Keywords { keywords: Vec<String> },
+    /// 无触发词时的命中条件说明。
+    Description { description: String },
+    /// 无触发词也无说明。
+    None,
+}
+
+impl PluginTrigger {
+    /// 由扁平的关键词/说明字段归一化：关键词优先，两者同时提供时丢弃说明。
+    ///
+    /// 参数：keywords - 清单或代码声明的触发词；description - 可选的动态触发说明。
+    /// 返回：互斥的触发方式；空关键词 + 空说明归一为 `None`。
+    pub fn from_parts(keywords: Vec<String>, description: Option<String>) -> Self {
+        if !keywords.is_empty() {
+            Self::Keywords { keywords }
+        } else {
+            match description.filter(|text| !text.trim().is_empty()) {
+                Some(description) => Self::Description { description },
+                None => Self::None,
+            }
+        }
+    }
+
+    /// 触发词切片；非 `Keywords` 变体返回空切片。
+    pub fn keywords(&self) -> &[String] {
+        match self {
+            Self::Keywords { keywords } => keywords,
+            _ => &[],
+        }
+    }
+
+    /// 是否为自定义判定（无触发词）的触发方式。
+    ///
+    /// 宿主路由入口只在输入含空格时提交判定：关键词插件的示例由「触发词 + 空格 + 内容」自带
+    /// 提交信号，自定义判定插件（本方法返回 `true`）的示例是原始输入，需要宿主补一个尾随空格，
+    /// 用户照抄才可触发。
+    pub fn is_custom_match(&self) -> bool {
+        !matches!(self, Self::Keywords { .. })
+    }
+}
+
+#[cfg(test)]
+mod trigger_tests {
+    use super::PluginTrigger;
+
+    /// 关键词与说明互斥：同时提供时保留关键词、丢弃说明；空说明归一为 None。
+    #[test]
+    fn from_parts_prefers_keywords_and_drops_description() {
+        let keywords = vec!["fy".to_string()];
+        assert_eq!(
+            PluginTrigger::from_parts(keywords.clone(), Some("输入形如网址时".to_string())),
+            PluginTrigger::Keywords { keywords }
+        );
+        assert_eq!(
+            PluginTrigger::from_parts(Vec::new(), Some("输入形如网址时".to_string())),
+            PluginTrigger::Description {
+                description: "输入形如网址时".to_string()
+            }
+        );
+        assert_eq!(
+            PluginTrigger::from_parts(Vec::new(), None),
+            PluginTrigger::None
+        );
+        assert_eq!(
+            PluginTrigger::from_parts(Vec::new(), Some("   ".to_string())),
+            PluginTrigger::None
+        );
+    }
+}
+
 /// 单个插件实例的静态元数据描述。
 /// 服务于注册中心索引、触发词路由与插件发现/展示。
 /// 第三方插件的取值由宿主从 `manifest.toml` 构造，内置插件由代码构造。
@@ -693,20 +778,13 @@ pub struct PluginMetadata {
     pub description: String,
     #[serde(rename = "author")]
     pub author: String,
-    /// 触发关键词列表 —— **语义随形态而变**：
-    /// - 行内形态（Inline）：路由触发词。宿主把它随判定请求交给插件（`Plugin::match_query`
-    ///   的 `declared_trigger_keywords`，默认实现即据此判「触发词 + 空格」），并据此推导
-    ///   交给插件的查询词：命中关键词规则 → 取触发词之后的剩余（模型 keywords），
-    ///   否则取原始输入（模型 custom）；
-    /// - 沉浸式形态（Panel）：**候选搜索关键字**——宿主不将其写入触发词路由，
-    ///   而是注入到该插件的默认搜索候选项匹配关键字中（用户输入该词显示候选项）。
-    #[serde(rename = "triggerKeywords")]
-    pub trigger_keywords: Vec<String>,
-    /// 动态触发说明（可选）—— 无触发词、由插件自定义 `match_query` 判定时，
-    /// 说明满足什么形态的输入会被命中（如"输入形如网址时"）。
-    /// 用于设置页展示与 AI 助手的设置说明书，不参与路由判定。内置插件填 i18n key，第三方取自 manifest。
-    #[serde(rename = "triggerDescription", default)]
-    pub trigger_description: Option<String>,
+    /// 触发方式：关键词与动态说明互斥（有触发词时说明无意义）。
+    #[serde(rename = "trigger")]
+    pub trigger: PluginTrigger,
+    /// 完整输入示例（可选）—— 给设置页展示一条可直接照抄的输入（如 `= 1+1`、`fy hello`）。
+    /// 只用于展示，不参与路由判定；内置插件写字面量，第三方取自 manifest。
+    #[serde(rename = "triggerExample", default)]
+    pub trigger_example: Option<String>,
     #[serde(rename = "supportedOs")]
     pub supported_os: Vec<String>,
     #[serde(rename = "priority")]

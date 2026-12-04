@@ -348,6 +348,15 @@
       "fieldTriggerKeywords": "Trigger Keywords",
       "noTriggerKeywords": "No trigger keywords",
       "fieldTriggerDescription": "Trigger condition",
+      "triggerExampleLabel": "Example",
+      "trailingSpaceHint": " (enter a trailing space)",
+      "copyExample": "Copy",
+      "copyExampleHint": "Click to copy the example",
+      "copyExampleSuccess": "Example copied, ready to paste",
+      "copyExampleFailed": "Failed to copy the example",
+      "noTriggerNeeded": "No trigger word needed",
+      "panelKeywordLabel": "Candidate keywords",
+      "hotkeyLabel": "Hotkey",
       "fieldDescription": "Description",
       "fieldPluginId": "Plugin ID",
       "fieldLicense": "License",
@@ -1708,12 +1717,12 @@
     "path-detect": {
       "name": "Path detection",
       "description": "Offers open / open-containing-folder actions when the input looks like a local path",
-      "triggerDescription": "Matches automatically when the input looks like a local path — no trigger keyword needed"
+      "triggerDescription": "Matches automatically when the input looks like a local path"
     },
     "url-detect": {
       "name": "URL detection",
       "description": "Offers a browser-open action when the input looks like a URL",
-      "triggerDescription": "Matches automatically when the input looks like a URL — no trigger keyword needed",
+      "triggerDescription": "Matches automatically when the input looks like a URL",
       "fields": {
         "bare_domain_enabled": {
           "label": "Recognize bare domains",

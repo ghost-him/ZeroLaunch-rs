@@ -9,7 +9,8 @@ use zerolaunch_plugin_api::host::PluginHandle;
 use zerolaunch_plugin_api::services::IconRequest;
 use zerolaunch_plugin_api::{
     PanelInteraction, PanelKeyAction, PanelKeyBinding, Plugin, PluginContext, PluginError,
-    PluginKind, PluginMetadata, PluginMode, Query, QueryChannel, QueryResponse, ResultAction,
+    PluginKind, PluginMetadata, PluginMode, PluginTrigger, Query, QueryChannel, QueryResponse,
+    ResultAction,
 };
 
 pub struct CalculatorPlugin {
@@ -50,8 +51,10 @@ impl CalculatorPlugin {
                 version: String::new(),
                 description: t_key!("calculator", "description").to_string(),
                 author: String::new(),
-                trigger_keywords: vec!["=".to_string()],
-                trigger_description: None,
+                trigger: PluginTrigger::Keywords {
+                    keywords: vec!["=".to_string()],
+                },
+                trigger_example: Some("= 1+1".to_string()),
                 supported_os: vec![
                     "windows".to_string(),
                     "macos".to_string(),

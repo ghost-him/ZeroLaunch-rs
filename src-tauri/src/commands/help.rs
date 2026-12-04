@@ -16,7 +16,7 @@ use crate::utils::trace_id::generate_trace_id;
 use std::collections::HashMap;
 use std::sync::Arc;
 use zerolaunch_plugin_api::services::model::{ModelChatMessage, ModelChatRole};
-use zerolaunch_plugin_api::PluginMode;
+use zerolaunch_plugin_api::{PluginMode, PluginTrigger};
 
 /// 检索返回的命中条数上限。
 const SEARCH_LIMIT: usize = 20;
@@ -127,29 +127,26 @@ fn collect_triggers(state: &AppState) -> HashMap<String, String> {
         .plugin_registry()
         .get_all_with_metadata()
     {
-        let description = meta
-            .trigger_description
-            .as_deref()
-            .map(|key| single_line(&i18n.t(&lang, key)))
-            .filter(|text| !text.is_empty());
-        if let Some(text) = trigger_text(description.as_deref(), &meta.trigger_keywords, meta.mode)
-        {
+        let text = match &meta.trigger {
+            PluginTrigger::Description { description } => {
+                let text = single_line(&i18n.t(&lang, description));
+                (!text.is_empty()).then_some(text)
+            }
+            PluginTrigger::Keywords { keywords } => trigger_text(keywords, meta.mode),
+            PluginTrigger::None => None,
+        };
+        if let Some(text) = text {
             triggers.insert(plugin.component_id().to_string(), text);
         }
     }
     triggers
 }
 
-/// 生成触发段文本：说明优先，关键词按插件形态标注叫法；两者都没有时返回 None。
+/// 生成触发段文本：关键词按插件形态标注叫法，全部为空时返回 None。
 ///
-/// 参数：description - 已压成单行、按当前语言翻译好的触发说明；
-/// keywords - 插件声明的触发词（去首尾空白、丢弃空串）；mode - 插件形态。
+/// 参数：keywords - 插件声明的触发词（去首尾空白、丢弃空串）；mode - 插件形态。
 /// 返回：自含标签的触发段文本（如「触发词：fy / tr」），由说明书组件行直接拼接。
-fn trigger_text(
-    description: Option<&str>,
-    keywords: &[String],
-    mode: PluginMode,
-) -> Option<String> {
+fn trigger_text(keywords: &[String], mode: PluginMode) -> Option<String> {
     // 「触发词」只对行内插件成立；面板插件的关键词是候选搜索关键字，输入后作为候选项出现
     let keyword_label = if mode == PluginMode::Inline {
         "触发词"
@@ -162,12 +159,7 @@ fn trigger_text(
         .filter(|keyword| !keyword.is_empty())
         .collect::<Vec<_>>()
         .join(" / ");
-    match (description, keywords.is_empty()) {
-        (Some(description), false) => Some(format!("{description}（{keyword_label}：{keywords}）")),
-        (Some(description), true) => Some(description.to_string()),
-        (None, false) => Some(format!("{keyword_label}：{keywords}")),
-        (None, true) => None,
-    }
+    (!keywords.is_empty()).then(|| format!("{keyword_label}：{keywords}"))
 }
 
 /// 压成单行并截断：说明书按行渲染，第三方文本里的换行与连续空白会破坏行结构。
@@ -546,34 +538,21 @@ mod tests {
         assert!(search_hits(&config, &i18n, "不存在的关键词").is_empty());
     }
 
-    /// 触发段：空触发词被丢弃、行内与面板措辞不同、说明优先且与关键词并列时带括号补充。
+    /// 触发段：空触发词被丢弃、行内与面板措辞不同。
     #[test]
     fn trigger_text_labels_modes_and_drops_blank_keywords() {
         let keywords = vec!["".to_string(), " fy ".to_string(), "tr".to_string()];
         assert_eq!(
-            trigger_text(None, &keywords, PluginMode::Inline).as_deref(),
+            trigger_text(&keywords, PluginMode::Inline).as_deref(),
             Some("触发词：fy / tr")
         );
         assert_eq!(
-            trigger_text(None, &keywords, PluginMode::Panel).as_deref(),
+            trigger_text(&keywords, PluginMode::Panel).as_deref(),
             Some("候选关键词：fy / tr")
         );
+        assert_eq!(trigger_text(&[], PluginMode::Inline), None);
         assert_eq!(
-            trigger_text(Some("输入形如网址时自动命中"), &[], PluginMode::Inline).as_deref(),
-            Some("输入形如网址时自动命中")
-        );
-        assert_eq!(
-            trigger_text(
-                Some("输入形如网址时自动命中"),
-                &keywords,
-                PluginMode::Inline
-            )
-            .as_deref(),
-            Some("输入形如网址时自动命中（触发词：fy / tr）")
-        );
-        assert_eq!(trigger_text(None, &[], PluginMode::Inline), None);
-        assert_eq!(
-            trigger_text(None, &["".to_string(), "  ".to_string()], PluginMode::Panel),
+            trigger_text(&["".to_string(), "  ".to_string()], PluginMode::Panel),
             None
         );
     }

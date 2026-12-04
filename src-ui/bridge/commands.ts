@@ -173,6 +173,12 @@ export type PluginRuntimeState =
   | 'error'
   | 'unknown'
 
+/** 插件触发方式：关键词与动态说明互斥（对应后端 PluginTrigger 枚举）。 */
+export type PluginTrigger =
+  | { kind: 'keywords'; keywords: string[] }
+  | { kind: 'description'; description: string }
+  | { kind: 'none' }
+
 export interface PluginInfo {
   pluginId: string
   name: string
@@ -192,6 +198,10 @@ export interface PluginInfo {
   canViewLogs: boolean
   /** 可切换启用态（未加载的第三方插件无组件可写）。 */
   canToggle: boolean
+  /** 触发方式：关键词 / 动态说明 / 无（互斥）。 */
+  trigger: PluginTrigger
+  /** 完整输入示例（可空），设置页插件条目直接展示。 */
+  triggerExample: string | null
   /** 全局唤醒快捷键（如 "Ctrl+E"）：非 null = 声明热键唤醒；null = 未声明。形态判定以 mode 为准。 */
   hotkey: string | null
   /** 插件显示图标（data URL，如 "data:image/png;base64,..."），null 表示无图标。 */
@@ -300,6 +310,8 @@ export interface PluginManifest {
     triggerKeywords: string[]
     /** 动态触发说明：无触发词时说明满足什么输入会被命中（manifest 可空）。 */
     triggerDescription: string | null
+    /** 完整输入示例（manifest 可空），设置页展示。 */
+    triggerExample: string | null
     supportedOs: string[]
     priority: number
     homepage: string | null
@@ -327,9 +339,6 @@ export interface PluginManifest {
 
 /** 插件详情：插件级基础视图（与 plugin_list 同构，后端 flatten 展开）+ 详情专属字段。 */
 export type PluginDetail = PluginInfo & {
-  triggerKeywords: string[]
-  /** 动态触发说明：无触发词时解释何时命中（可空；内置插件为 i18n key）。 */
-  triggerDescription: string | null
   supportedOs: string[]
   manifest: PluginManifest | null
 }

@@ -348,6 +348,15 @@
       "fieldTriggerKeywords": "觸發詞",
       "noTriggerKeywords": "無觸發詞",
       "fieldTriggerDescription": "觸發條件",
+      "triggerExampleLabel": "範例",
+      "trailingSpaceHint": "（末尾輸入空格）",
+      "copyExample": "複製",
+      "copyExampleHint": "點擊複製範例",
+      "copyExampleSuccess": "範例已複製，可直接貼上使用",
+      "copyExampleFailed": "複製範例失敗",
+      "noTriggerNeeded": "無需觸發詞",
+      "panelKeywordLabel": "候選關鍵詞",
+      "hotkeyLabel": "快捷鍵",
       "fieldDescription": "描述",
       "fieldPluginId": "插件 ID",
       "fieldLicense": "授權",
@@ -1708,12 +1717,12 @@
     "path-detect": {
       "name": "路徑偵測",
       "description": "輸入形如本機路徑時，提供開啟與開啟所在資料夾的入口",
-      "triggerDescription": "輸入形如本機路徑時自動命中，無需觸發詞"
+      "triggerDescription": "輸入形如本機路徑時自動命中"
     },
     "url-detect": {
       "name": "網址偵測",
       "description": "輸入形如網址時，提供以瀏覽器開啟的入口",
-      "triggerDescription": "輸入形如網址時自動命中，無需觸發詞",
+      "triggerDescription": "輸入形如網址時自動命中",
       "fields": {
         "bare_domain_enabled": {
           "label": "辨識裸網域",

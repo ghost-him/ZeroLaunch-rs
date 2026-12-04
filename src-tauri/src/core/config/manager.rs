@@ -602,7 +602,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     use zerolaunch_plugin_api::config::{ComponentCore, SettingDefinition};
-    use zerolaunch_plugin_api::plugin::{PluginKind, PluginMetadata, PluginMode};
+    use zerolaunch_plugin_api::plugin::{PluginKind, PluginMetadata, PluginMode, PluginTrigger};
     use zerolaunch_plugin_api::PanelInteraction;
     use zerolaunch_plugin_host::adapter::remote_component::{RemoteComponent, RemoteComponentKind};
     use zerolaunch_plugin_host::client::JsonRpcClient;
@@ -689,8 +689,8 @@ mod tests {
             version: "1.0.0".into(),
             description: String::new(),
             author: String::new(),
-            trigger_keywords: vec![],
-            trigger_description: None,
+            trigger: PluginTrigger::None,
+            trigger_example: None,
             supported_os: vec![],
             priority: 0,
             kind: PluginKind::ThirdParty,
@@ -731,6 +731,7 @@ mod tests {
                     hotkey: None,
                     trigger_keywords: vec![],
                     trigger_description: None,
+                    trigger_example: None,
                     supported_os: vec!["windows".into()],
                     priority: 100,
                     homepage: None,

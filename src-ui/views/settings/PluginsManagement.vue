@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { h, ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { i18n, resolveText, type Locale } from '@/i18n'
 import { refreshPluginTranslations } from '@/stores/i18n-store'
 import {
-  NAlert, NButton, NDataTable, NTag, NSpace, NText, NModal, NSwitch,
+  NAlert, NButton, NTag, NSpace, NText, NModal, NSwitch,
   NCode, NSpin, NEmpty, NDescriptions, NDescriptionsItem, useMessage, useDialog,
 } from 'naive-ui'
-import type { DataTableColumn } from 'naive-ui'
 import { open } from '@tauri-apps/plugin-shell'
 import { useFileDropTarget } from '@/composables/useFileDrop'
 import {
@@ -29,17 +28,6 @@ const configStore = useConfigStore()
 /** 插件介绍弹窗（插件形态说明）显隐。 */
 const showIntro = ref(false)
 
-/** 插件管理页统一行：内置与第三方插件合并展示，元数据均来自插件级数据（plugin_list）。 */
-interface PluginRow {
-  key: string
-  kind: 'builtin' | 'third-party'
-  name: string
-  version: string
-  author: string
-  enabled: boolean
-  plugin: PluginInfo
-}
-
 const pluginItems = ref<PluginInfo[]>([])
 const loading = ref(false)
 
@@ -53,8 +41,8 @@ const inspectLoading = ref(false)
 const inspectError = ref('')
 const pendingManifest = ref<PluginManifest | null>(null)
 
-// 配置展开
-const expandedRowKeys = ref<string[]>([])
+// 配置面板：同时间只展开一个插件
+const configOpenKey = ref<string | null>(null)
 
 // Log viewer
 const showLogs = ref(false)
@@ -71,148 +59,76 @@ const rawManifestText = computed(() =>
   detailData.value?.manifest ? JSON.stringify(detailData.value.manifest, null, 2) : '',
 )
 
-/** 插件行：内置与第三方统一，元数据均来自 plugin_list（插件级），kind 由后端显式下发。 */
-const rows = computed<PluginRow[]>(() =>
-  pluginItems.value.map((p) => ({
-    key: p.pluginId,
-    kind: p.kind,
-    name: resolveText(p.name),
-    version: p.version,
-    author: p.author,
-    enabled: p.enabled,
-    plugin: p,
-  })),
-)
+/** 插件列表：内置与第三方统一，元数据均来自 plugin_list（插件级）。 */
+const rows = computed(() => pluginItems.value)
 
-const columns: DataTableColumn<PluginRow>[] = [
-  {
-    // naive-ui 展开行渲染器只从 type:'expand' 列读取（表格级 renderExpand 不生效）
-    type: 'expand',
-    width: 32,
-    renderExpand(row) {
-      // 锚点不变量：Plugin 组件的 component_id 恒等于 plugin_id。
-      const comp = configStore.components[row.plugin.pluginId]
-      if (!comp || comp.componentType !== 'Plugin') {
-        return h(NText, { depth: 3 }, { default: () => t('settings.thirdPartyPlugins.noConfig') })
-      }
-      return h(ComponentConfigLoader, { component: comp })
-    },
-  },
-  {
-    // 名称列：仅 panel 形态插件显示自定义图标；行内插件不展示
-    title: () => t('settings.thirdPartyPlugins.colName'),
-    key: 'name',
-    render(row) {
-      const icon = row.plugin.mode === 'panel' ? row.plugin.icon : null
-      if (!icon) return row.name
-      return h('span', { style: 'display: inline-flex; align-items: center; gap: 8px;' }, [
-        h('img', {
-          src: icon,
-          alt: '',
-          style: 'width: 20px; height: 20px; border-radius: 4px; object-fit: contain;',
-        }),
-        row.name,
-      ])
-    },
-  },
-  { title: () => t('settings.thirdPartyPlugins.colVersion'), key: 'version', width: 90 },
-  {
-    title: () => t('settings.thirdPartyPlugins.colAuthor'),
-    key: 'author',
-    width: 120,
-    render(row) {
-      // 内置插件无外部作者，标注「内置」
-      return row.kind === 'builtin' ? t('settings.thirdPartyPlugins.builtin') : row.author
-    },
-  },
-  {
-    title: () => t('settings.thirdPartyPlugins.colState'),
-    key: 'state',
-    width: 90,
-    render(row) {
-      if (row.kind === 'builtin') {
-        // 内置插件编译在程序内，运行状态恒为运行中；启用开关独立反映组件的 enabled 状态
-        const on = row.enabled
-        return h(
-          NTag,
-          { type: on ? 'success' : 'default' },
-          { default: () => t(on ? 'settings.thirdPartyPlugins.stateEnabled' : 'settings.thirdPartyPlugins.stateDisabled') },
-        )
-      }
-      // 运行状态文案：running 专用键，其余状态按 PluginRuntimeState 词表映射为本地化文案
-      const running = row.plugin.state === 'running'
-      const color = running ? 'success' : 'error'
-      const label = running
-        ? t('settings.thirdPartyPlugins.stateRunning')
-        : t(`settings.thirdPartyPlugins.state${row.plugin.state[0].toUpperCase()}${row.plugin.state.slice(1)}`)
-      return h(NTag, { type: color as never }, { default: () => label })
-    },
-  },
-  {
-    title: () => t('settings.thirdPartyPlugins.colEnabled'),
-    key: 'enabled',
-    width: 70,
-    align: 'center',
-    render(row) {
-      return h(NSwitch, {
-        value: row.enabled,
-        // 未加载的第三方插件组件未注册，切换无组件可写
-        disabled: !row.plugin.canToggle,
-        onUpdateValue: (val: boolean) => handleToggleEnabled(row, val),
-      })
-    },
-  },
-  {
-    title: () => t('settings.thirdPartyPlugins.colActions'),
-    key: 'actions',
-    // 实测 5 个 small 按钮 + 间距约 285px，列 padding 后 320 足够
-    width: 320,
-    fixed: 'right',
-    render(row) {
-      const buttons: ReturnType<typeof h>[] = []
-      buttons.push(h(NButton, {
-        size: 'small',
-        onClick: () => handleViewDetail(row.plugin.pluginId),
-      }, { default: () => t('settings.thirdPartyPlugins.details') }))
-      const pluginComponent = configStore.components[row.plugin.pluginId]
-      if (pluginComponent?.componentType === 'Plugin') {
-        buttons.push(h(NButton, {
-          size: 'small',
-          onClick: () => toggleExpand(row.key),
-        }, { default: () => t('settings.thirdPartyPlugins.config') }))
-      }
-      if (row.plugin.canViewLogs) {
-        buttons.push(h(NButton, {
-          size: 'small',
-          onClick: () => handleViewLogs(row.plugin.pluginId),
-        }, { default: () => t('settings.thirdPartyPlugins.logs') }))
-      }
-      if (row.plugin.canReload) {
-        buttons.push(h(NButton, {
-          size: 'small',
-          onClick: () => handleReload(row.plugin.pluginId),
-        }, { default: () => t('settings.thirdPartyPlugins.reload') }))
-      }
-      if (row.plugin.canUninstall) {
-        buttons.push(h(NButton, {
-          size: 'small',
-          type: 'error',
-          onClick: () => handleUninstall(row.plugin.pluginId, row.name),
-        }, { default: () => t('settings.thirdPartyPlugins.uninstall') }))
-      }
-      return h(NSpace, {}, { default: () => buttons })
-    },
-  },
-]
-
-/** 点击「配置」展开/收起对应行。 */
-function toggleExpand(key: string) {
-  expandedRowKeys.value = expandedRowKeys.value.includes(key) ? [] : [key]
+/** 插件身份副标题：内置标「内置」，第三方展示版本与作者。 */
+function pluginMeta(p: PluginInfo): string {
+  if (p.kind === 'builtin') return t('settings.thirdPartyPlugins.builtin')
+  return [`v${p.version}`, p.author].filter(Boolean).join(' · ')
 }
 
-/** NDataTable 展开行 keys 回调（RowKey 可能是 number，统一转 string）。 */
-function onExpandedKeysChange(keys: Array<string | number>) {
-  expandedRowKeys.value = keys.map(String)
+/** 插件条目第二行：触发方式 + 完整输入示例（回答「这个插件怎么叫出来」）。 */
+function triggerHint(plugin: PluginInfo): string {
+  const parts: string[] = []
+  const trigger = plugin.trigger
+  if (plugin.mode === 'panel' && plugin.hotkey) {
+    parts.push(`${t('settings.thirdPartyPlugins.hotkeyLabel')}：${plugin.hotkey}`)
+  } else if (trigger.kind === 'keywords') {
+    const label = plugin.mode === 'panel'
+      ? t('settings.thirdPartyPlugins.panelKeywordLabel')
+      : t('settings.thirdPartyPlugins.fieldTriggerKeywords')
+    parts.push(`${label}：${trigger.keywords.join(' / ')}`)
+  } else {
+    parts.push(t('settings.thirdPartyPlugins.noTriggerNeeded'))
+  }
+  if (trigger.kind === 'description') {
+    parts.push(resolveText(trigger.description))
+  }
+  return parts.join(' · ')
+}
+
+/** 示例渲染：末尾空白在 HTML 中会被折叠，换成可见提示，避免照抄后不触发。 */
+function exampleText(example: string): string {
+  const trimmed = example.trimEnd()
+  return trimmed === example
+    ? example
+    : `${trimmed}${t('settings.thirdPartyPlugins.trailingSpaceHint')}`
+}
+
+/** 复制示例的原始文本（含末尾空格），保证粘贴后可直接触发。 */
+async function handleCopyExample(example: string) {
+  try {
+    await copyToClipboard(example)
+    message.success(t('settings.thirdPartyPlugins.copyExampleSuccess'))
+  } catch (e) {
+    message.error(t('settings.thirdPartyPlugins.copyExampleFailed') + ': ' + errorText(e))
+  }
+}
+
+/** 插件状态标签：内置取启用态，第三方取运行时状态（仅展示差异，能力位由后端下发）。 */
+function stateTag(p: PluginInfo): { type: 'success' | 'error' | 'default'; label: string } {
+  if (p.kind === 'builtin') {
+    return {
+      type: p.enabled ? 'success' : 'default',
+      label: t(p.enabled
+        ? 'settings.thirdPartyPlugins.stateEnabled'
+        : 'settings.thirdPartyPlugins.stateDisabled'),
+    }
+  }
+  const running = p.state === 'running'
+  return {
+    type: running ? 'success' : 'error',
+    label: running
+      ? t('settings.thirdPartyPlugins.stateRunning')
+      : t(`settings.thirdPartyPlugins.state${p.state[0].toUpperCase()}${p.state.slice(1)}`),
+  }
+}
+
+/** 插件配置组件：组件 id 恒等于 plugin_id；不存在或类型不符时无配置入口。 */
+function pluginConfig(pluginId: string) {
+  const comp = configStore.components[pluginId]
+  return comp?.componentType === 'Plugin' ? comp : null
 }
 
 /** 提取 BridgeError 的可读信息：message + traceId，便于排查。 */
@@ -391,12 +307,12 @@ function handleUninstall(pluginId: string, name: string) {
 }
 
 /** 启用/禁用：内置与第三方统一走 plugin_set_enabled（后端按 metadata.kind 分派）。 */
-async function handleToggleEnabled(row: PluginRow, enabled: boolean) {
+async function handleToggleEnabled(row: PluginInfo, enabled: boolean) {
   try {
-    await pluginSetEnabled(row.plugin.pluginId, enabled)
+    await pluginSetEnabled(row.pluginId, enabled)
     // 行数据来自 plugin_list 快照（不随 configStore 响应式联动），本地同步 enabled 即时回显
     pluginItems.value = pluginItems.value.map((p) =>
-      p.pluginId === row.plugin.pluginId ? { ...p, enabled } : p,
+      p.pluginId === row.pluginId ? { ...p, enabled } : p,
     )
     message.success(
       enabled
@@ -498,19 +414,89 @@ onMounted(() => {
       </NButton>
     </div>
 
-    <NDataTable
-      :columns="columns"
-      :data="rows"
-      :loading="loading"
-      :bordered="false"
-      :row-key="(row: PluginRow) => row.key"
-      :expanded-row-keys="expandedRowKeys"
-      @update:expanded-row-keys="onExpandedKeysChange"
-    >
-      <template #empty>
+    <NSpin :show="loading">
+      <div v-if="!rows.length" class="plugin-empty">
         <NEmpty :description="t('settings.thirdPartyPlugins.empty')" />
-      </template>
-    </NDataTable>
+      </div>
+      <div v-else class="plugin-list">
+        <div v-for="row in rows" :key="row.pluginId" class="plugin-item">
+          <div class="plugin-row">
+            <div class="plugin-identity">
+              <div class="plugin-name-line">
+                <img
+                  v-if="row.mode === 'panel' && row.icon"
+                  :src="row.icon"
+                  alt=""
+                  class="plugin-icon"
+                />
+                <span class="plugin-name">{{ resolveText(row.name) }}</span>
+                <NText depth="3" class="plugin-meta">{{ pluginMeta(row) }}</NText>
+              </div>
+              <div class="plugin-trigger-line">
+                <NText depth="3">{{ triggerHint(row) }}</NText>
+              </div>
+              <div v-if="row.triggerExample" class="plugin-example-line">
+                <NText depth="3">{{ t('settings.thirdPartyPlugins.triggerExampleLabel') }}</NText>
+                <button
+                  type="button"
+                  class="plugin-example-chip"
+                  :title="t('settings.thirdPartyPlugins.copyExampleHint')"
+                  @click="handleCopyExample(row.triggerExample!)"
+                >
+                  <span class="plugin-example-text">{{ exampleText(row.triggerExample) }}</span>
+                  <span class="plugin-example-copy">{{ t('settings.thirdPartyPlugins.copyExample') }}</span>
+                </button>
+              </div>
+            </div>
+            <NSpace align="center" :size="12" class="plugin-state">
+              <NTag :type="stateTag(row).type" size="small">{{ stateTag(row).label }}</NTag>
+              <NSwitch
+                :value="row.enabled"
+                :disabled="!row.canToggle"
+                @update:value="(val: boolean) => handleToggleEnabled(row, val)"
+              />
+            </NSpace>
+            <NSpace :size="8" class="plugin-actions">
+              <NButton size="small" @click="handleViewDetail(row.pluginId)">
+                {{ t('settings.thirdPartyPlugins.details') }}
+              </NButton>
+              <NButton
+                v-if="pluginConfig(row.pluginId)"
+                size="small"
+                @click="configOpenKey = configOpenKey === row.pluginId ? null : row.pluginId"
+              >
+                {{ t('settings.thirdPartyPlugins.config') }}
+              </NButton>
+              <NButton
+                v-if="row.canViewLogs"
+                size="small"
+                @click="handleViewLogs(row.pluginId)"
+              >
+                {{ t('settings.thirdPartyPlugins.logs') }}
+              </NButton>
+              <NButton
+                v-if="row.canReload"
+                size="small"
+                @click="handleReload(row.pluginId)"
+              >
+                {{ t('settings.thirdPartyPlugins.reload') }}
+              </NButton>
+              <NButton
+                v-if="row.canUninstall"
+                size="small"
+                type="error"
+                @click="handleUninstall(row.pluginId, resolveText(row.name))"
+              >
+                {{ t('settings.thirdPartyPlugins.uninstall') }}
+              </NButton>
+            </NSpace>
+          </div>
+          <div v-if="configOpenKey === row.pluginId && pluginConfig(row.pluginId)" class="plugin-config">
+            <ComponentConfigLoader :component="pluginConfig(row.pluginId)!" />
+          </div>
+        </div>
+      </div>
+    </NSpin>
 
     <!-- 安装确认弹窗：包内 manifest 预检 + 风险提示 -->
     <NModal
@@ -610,9 +596,9 @@ onMounted(() => {
             <!-- 触发词：插件如何被唤起 -->
             <div style="margin-bottom: 12px;">
               <NText depth="3" style="margin-right: 8px;">{{ t('settings.thirdPartyPlugins.fieldTriggerKeywords') }}</NText>
-              <template v-if="detailData.triggerKeywords.length">
+              <template v-if="detailData.trigger.kind === 'keywords'">
                 <NTag
-                  v-for="kw in detailData.triggerKeywords"
+                  v-for="kw in detailData.trigger.keywords"
                   :key="kw"
                   type="info"
                   size="small"
@@ -625,8 +611,8 @@ onMounted(() => {
             </div>
 
             <NDescriptions :column="2" bordered size="small" label-placement="left">
-              <NDescriptionsItem v-if="detailData.triggerDescription" :label="t('settings.thirdPartyPlugins.fieldTriggerDescription')" :span="2">
-                {{ resolveText(detailData.triggerDescription) }}
+              <NDescriptionsItem v-if="detailData.trigger.kind === 'description'" :label="t('settings.thirdPartyPlugins.fieldTriggerDescription')" :span="2">
+                {{ resolveText(detailData.trigger.description) }}
               </NDescriptionsItem>
               <NDescriptionsItem :label="t('settings.thirdPartyPlugins.fieldMode')" :span="2">
                 <NTag :type="detailData.mode === 'panel' ? 'primary' : 'success'" size="small">
@@ -756,6 +742,119 @@ onMounted(() => {
   border-color: var(--primary-color);
   background-color: var(--primary-color-alpha);
 }
+.plugin-empty {
+  padding: 32px 0;
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-color);
+}
+
+.plugin-item {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.plugin-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.plugin-identity {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plugin-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plugin-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.plugin-name {
+  font-weight: 500;
+}
+
+.plugin-meta,
+.plugin-trigger-line {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 示例：整块可点击复制，虚线框 + 等宽字体与普通说明区分开 */
+.plugin-example-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.plugin-example-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+
+.plugin-example-chip:hover {
+  border-color: var(--primary-color);
+  background-color: var(--primary-color-alpha);
+}
+
+.plugin-example-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-example-copy {
+  flex-shrink: 0;
+  color: var(--primary-color);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.plugin-state,
+.plugin-actions {
+  flex-shrink: 0;
+}
+
+.plugin-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.plugin-config {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-color);
+}
+
 .plugin-detail-content {
   box-sizing: border-box;
   max-height: min(480px, calc(100vh - 160px));

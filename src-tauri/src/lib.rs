@@ -206,6 +206,10 @@ pub fn run() {
             // Bridge: 搜索与会话管理
             crate::commands::bridge::bridge_query,
             crate::commands::bridge::bridge_confirm,
+            crate::commands::bridge::bridge_pin_candidate,
+            crate::commands::bridge::bridge_execute_pinned,
+            crate::commands::bridge::bridge_unpin_pinned,
+            crate::commands::bridge::bridge_move_pinned,
             crate::commands::bridge::bridge_wake,
             crate::commands::bridge::bridge_wake_plugin,
             crate::commands::bridge::bridge_refresh_candidates,

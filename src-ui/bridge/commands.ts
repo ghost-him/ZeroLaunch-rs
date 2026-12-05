@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
-import type { BridgeQueryResponse, ConfirmRequest, ConfirmResponse, ComponentInfo, ComponentSchema, ConfigActionDef, ConfigActionPayload, QueryPayload, SearchTimingResult, IndexTimingResult, SearchDetailItem, PluginTranslationCatalog, ExcludeOptions, ExcludeCandidatePayload, HelpHit, HelpAnswer, HelpMessage, HelpNavigation, AgentTrace } from './contract'
+import type { BridgeQueryResponse, ConfirmRequest, ConfirmResponse, ComponentInfo, ComponentSchema, ConfigActionDef, ConfigActionPayload, QueryPayload, SearchTimingResult, IndexTimingResult, SearchDetailItem, PluginTranslationCatalog, ExcludeOptions, ExcludeCandidatePayload, HelpHit, HelpAnswer, HelpMessage, HelpNavigation, AgentTrace, PinCandidatePayload, ExecutePinnedPayload } from './contract'
 export interface BridgeError {
   code: string
   message: string
@@ -66,6 +66,26 @@ export function bridgeQuery(
 
 export function bridgeConfirm(payload: ConfirmRequest): Promise<ConfirmResponse> {
   return invokeCommand<ConfirmResponse>('bridge_confirm', { payload })
+}
+
+/** 固定候选项到固定面板（右键「固定到面板」）：去重，同目标返回既有下标。返回固定项下标。 */
+export function bridgePinCandidate(payload: PinCandidatePayload): Promise<number> {
+  return invokeCommand<number>('bridge_pin_candidate', { payload })
+}
+
+/** 执行固定项（固定面板磁贴点击）：name/target 为面板下发快照，变化时后端拒绝执行。 */
+export function bridgeExecutePinned(payload: ExecutePinnedPayload): Promise<void> {
+  return invokeCommand<void>('bridge_execute_pinned', { payload })
+}
+
+/** 取消固定（固定面板磁贴右键菜单）：按下标移除条目。返回剩余条目数。 */
+export function bridgeUnpinPinned(index: number): Promise<number> {
+  return invokeCommand<number>('bridge_unpin_pinned', { index })
+}
+
+/** 固定项排序（固定面板拖拽排序）：将 from 下标条目移动到 to 下标处。返回剩余条目数。 */
+export function bridgeMovePinned(from: number, to: number): Promise<number> {
+  return invokeCommand<number>('bridge_move_pinned', { from, to })
 }
 
 export function bridgeWake(): Promise<void> {

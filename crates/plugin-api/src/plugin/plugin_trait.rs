@@ -72,4 +72,16 @@ pub trait Plugin: Configurable {
     async fn match_query(&self, raw_query: &str, declared_trigger_keywords: &[String]) -> bool {
         keyword_trigger_match(declared_trigger_keywords, raw_query).is_some()
     }
+
+    /// 空查询认领：输入为空时是否由本插件接管（行内形态专属）。
+    ///
+    /// 默认 `false`。宿主仅考虑 `PluginMode::Inline` 且已启用的插件；多插件认领时按
+    /// `(priority, plugin_id)` 确定性裁决。认领插件的 `match_query` 仍决定非空输入的路由：
+    /// 通常保持默认（不劫持），用户一旦输入即回落默认搜索或其它插件。
+    ///
+    /// 契约：必须快速、**不涉及 IO 或网络**（每次空查询都会执行）；
+    /// 远端插件暂不支持认领（适配器沿用默认 `false`，不新增 RPC）。
+    fn claims_empty_query(&self) -> bool {
+        false
+    }
 }

@@ -37,7 +37,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Component, CSSProperties } from 'vue'
-import { NTooltip } from 'naive-ui'
+import { NTooltip, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { resolveText } from '../../i18n'
 import type { ListItem } from '../../bridge/contract'
@@ -73,6 +73,17 @@ const emit = defineEmits<{
 const pluginStore = usePluginStore()
 const searchStore = useSearchStore()
 const { t } = useI18n()
+const message = useMessage()
+
+/** 固定当前候选项到固定面板：成功 toast（失败由全局错误处理器通知）。 */
+async function pinToPanel() {
+  try {
+    await searchStore.pinCandidate(props.item.id)
+    message.success(t('search.pinToPanelDone'))
+  } catch (e) {
+    console.error('[pinToPanel] 固定失败:', e)
+  }
+}
 
 const customRenderer = computed<Component | null>(() =>
   pluginStore.getResultItemComponent(props.item.targetType),
@@ -118,6 +129,15 @@ function onContextMenu(e: MouseEvent) {
       key: 'hide-target',
       label: t('search.hideResult'),
       action: () => emit('hide-target'),
+    })
+  }
+  // 固定到面板：宿主内置功能，全部默认搜索候选均可固定（含网址/命令/插件唤醒项，
+  // 其执行走同一执行器管道）；行内参数等宿主子形态不在此提供。
+  if (searchStore.sessionMode === 'search') {
+    items.push({
+      key: 'pin-to-panel',
+      label: t('search.pinToPanel'),
+      action: () => { void pinToPanel() },
     })
   }
   emit('contextmenu', e.clientX, e.clientY, items)

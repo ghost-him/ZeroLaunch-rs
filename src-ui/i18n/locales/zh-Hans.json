@@ -39,6 +39,10 @@
     "refreshDone": "数据库已刷新",
     "openSettings": "打开设置",
     "hideResult": "不再显示",
+    "pinToPanel": "固定到面板",
+    "pinToPanelDone": "已固定到面板，清空输入即可查看",
+    "unpinFromPanel": "取消固定",
+    "unpinDone": "已取消固定",
     "excludeExactLabel": "仅屏蔽这一项",
     "excludeExactDesc": "只排除该目标本身，其他目录下的同名程序不受影响",
     "excludeFolderLabel": "屏蔽所在文件夹",
@@ -93,6 +97,9 @@
   },
   "calculator": {
     "emptyExpression": "输入表达式…"
+  },
+  "pinned": {
+    "title": "已固定"
   },
   "footer": {
     "settings": "设置",
@@ -1697,6 +1704,52 @@
       "description": "在搜索栏里算数：输入 = 加空格再写算式，回车把结果复制到剪贴板",
       "row": {
         "copyResult": "复制结果"
+      }
+    },
+    "pinned-panel-config": {
+      "name": "固定面板",
+      "description": "宿主内置功能：空查询时展示手动固定的启动入口。推荐在搜索栏结果上右键「固定到面板」完成添加，也可在此手动维护",
+      "groups": {
+        "items": "固定项"
+      },
+      "options": {
+        "target_type": {
+        "path": "程序/文件夹",
+        "app": "系统应用",
+        "file": "文件",
+        "url": "网址",
+        "command": "命令",
+        "builtin_command": "内置命令",
+        "plugin": "插件面板"
+        }
+      },
+      "fields": {
+        "items": {
+          "label": "固定项",
+          "desc": "空查询时展示的启动入口列表",
+          "note": "顺序即面板展示顺序；右键固定追加到末尾，增删后即时生效"
+        },
+        "name": {
+          "label": "名称",
+          "desc": "面板磁贴上显示的文案"
+        },
+        "target_type": {
+          "label": "类型",
+          "desc": "启动目标的类型"
+        },
+        "target": {
+          "label": "目标",
+          "desc": "路径 / 应用 id / 文件路径 / 网址 / 命令行 / 插件 id",
+          "note": "含参数占位符（如花括号变量）的条目无法在面板直接启动会被跳过"
+        },
+        "icon": {
+          "label": "图标",
+          "desc": "图标 data URL（固定时自动写入）"
+        },
+        "action_id": {
+          "label": "动作",
+          "desc": "固定时捕获的默认动作 ID（执行时校验）"
+        }
       }
     },
     "cmd-run": {

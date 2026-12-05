@@ -39,6 +39,10 @@
     "refreshDone": "Database refreshed",
     "openSettings": "Open settings",
     "hideResult": "Don't show again",
+    "pinToPanel": "Pin to panel",
+    "pinToPanelDone": "Pinned to panel; clear the input to see it",
+    "unpinFromPanel": "Unpin from panel",
+    "unpinDone": "Unpinned from panel",
     "excludeExactLabel": "Hide this item only",
     "excludeExactDesc": "Excludes just this target; same-named programs in other folders are unaffected",
     "excludeFolderLabel": "Hide its folder",
@@ -93,6 +97,9 @@
   },
   "calculator": {
     "emptyExpression": "Type an expression…"
+  },
+  "pinned": {
+    "title": "Pinned"
   },
   "footer": {
     "settings": "Settings",
@@ -1697,6 +1704,52 @@
       "description": "Do math in the search bar: type = then a space and an expression, and Enter copies the result to the clipboard",
       "row": {
         "copyResult": "Copy Result"
+      }
+    },
+    "pinned-panel-config": {
+      "name": "Pinned Panel",
+      "description": "Built-in feature: show manually pinned launch entries on empty query. Recommended: right-click a result in the search bar and choose Pin to panel; you can also maintain the list here",
+      "groups": {
+        "items": "Pinned entries"
+      },
+      "options": {
+        "target_type": {
+        "path": "Program/Folder",
+        "app": "System app",
+        "file": "File",
+        "url": "URL",
+        "command": "Command",
+        "builtin_command": "Built-in command",
+        "plugin": "Plugin panel"
+        }
+      },
+      "fields": {
+        "items": {
+          "label": "Pinned entries",
+          "desc": "Launch entries shown when the query is empty",
+          "note": "Order is the panel display order; right-click pinning appends to the end, edits take effect immediately"
+        },
+        "name": {
+          "label": "Name",
+          "desc": "Text shown on the panel tile"
+        },
+        "target_type": {
+          "label": "Type",
+          "desc": "Kind of the launch target"
+        },
+        "target": {
+          "label": "Target",
+          "desc": "Path / app id / file path / URL / command line / plugin id",
+          "note": "Entries containing parameter placeholders cannot launch from the panel and are skipped"
+        },
+        "icon": {
+          "label": "Icon",
+          "desc": "Icon data URL (written automatically when pinning)"
+        },
+        "action_id": {
+          "label": "Action",
+          "desc": "Default action ID captured when pinning (verified on execution)"
+        }
       }
     },
     "cmd-run": {

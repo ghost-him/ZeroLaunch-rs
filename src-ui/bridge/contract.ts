@@ -151,6 +151,25 @@ export interface QueryPayload {
   panelPluginId: string | null
 }
 
+/** 固定候选项请求载荷 —— `bridge_pin_candidate` 的 IPC 契约（与后端 PinCandidatePayload 对齐）。 */
+export interface PinCandidatePayload {
+  candidateId: number
+  /** 候选缓存世代：最后一次观测到的世代（查询响应下发），后端校验防 id 漂移。 */
+  candidateGeneration: number
+  /** 该候选项的默认动作 ID（与列表回车语义一致，执行时经 resolve 校验）。 */
+  actionId: string
+}
+
+/** 执行固定项请求载荷 —— `bridge_execute_pinned` 的 IPC 契约（与后端 ExecutePinnedPayload 对齐）。 */
+export interface ExecutePinnedPayload {
+  /** 固定项下标（面板下发的 `index`）。 */
+  index: number
+  /** 面板下发时的名称快照（变化时拒绝执行防点 A 启动 B）。 */
+  name: string
+  /** 面板下发时的目标快照（变化时拒绝执行防点 A 启动 B）。 */
+  target: string
+}
+
 export type ConfirmRequest =
   | {
       kind: 'candidate'

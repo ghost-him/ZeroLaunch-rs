@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import {
-  bridgeQuery, bridgeConfirm,
+  bridgeQuery, bridgeConfirm, bridgePinCandidate, bridgeExecutePinned, bridgeUnpinPinned, bridgeMovePinned,
   bridgeRefreshCandidates, bridgeExcludeOptions, bridgeExcludeCandidate,
   bridgeHideWindow, configGetSettings, configApplySettings, getUpdateNotes, type UpdateNotes,
 } from '../bridge/commands'
@@ -863,6 +863,46 @@ export const useSearchStore = defineStore('search', () => {
     return bridgeRefreshCandidates()
   }
 
+  /// 固定候选项到固定面板（右键「固定到面板」）：默认动作与列表回车同源。
+  /// 失败抛出（调用方 toast/全局错误处理器负责反馈）。
+  async function pinCandidate(candidateId: number): Promise<void> {
+    const item = results.value.find((r) => r.id === candidateId)
+    if (!item) throw new Error('候选项不存在')
+    const actionId = item.actions.find((a) => a.isDefault)?.id ?? 'execute'
+    await bridgePinCandidate({
+      candidateId,
+      candidateGeneration: currentCandidateGeneration.value,
+      actionId,
+    })
+  }
+
+  /// 执行固定项（固定面板磁贴）：先隐藏窗口再执行（launcher 瞬时工具语义）。
+  /// 载荷先捕获：resetSessionAndHide 会清空 query 与会话状态；执行失败由后端
+  /// 弹系统通知兜底（窗口已不可见），此处仅记录日志。
+  async function executePinned(index: number, name: string, target: string) {
+    const payload = { index, name, target }
+    resetSessionAndHide()
+    try {
+      await bridgeExecutePinned(payload)
+    } catch (e) {
+      console.error('[executePinned] 固定项执行失败:', e)
+    }
+  }
+
+  /// 取消固定：移除固定项后按当前查询重载（空查询即重绘面板）。
+  /// 失败抛出（调用方 toast/全局错误处理器负责反馈）。
+  async function unpinPinned(index: number): Promise<void> {
+    await bridgeUnpinPinned(index)
+    await doQuery(query.value)
+  }
+
+  /// 固定项排序：移动后按当前查询重载（空查询即重绘面板）。
+  async function movePinned(from: number, to: number): Promise<void> {
+    if (from === to) return
+    await bridgeMovePinned(from, to)
+    await doQuery(query.value)
+  }
+
   /** 全量刷新插件元数据缓存（不可变更新：整体替换为新引用）。
    *  由 useKeyboardRouter 在插件列表刷新时调用，数据源为后端 plugin_list。 */
   function updatePluginMeta(
@@ -945,6 +985,7 @@ export const useSearchStore = defineStore('search', () => {
     selectExcludeKind, setExcludeKeyword, moveExcludeKind, applyExcludeChooser,
     isIdle, isHomeActive, selectedItem,
     doQuery, doConfirm, selectNext, selectPrev,
+    pinCandidate, executePinned, unpinPinned, movePinned,
     refreshCandidates, fetchHomeSetting, hideWindow, updatePluginMeta,
     // 快速设置页（首次启动引导）
     quickSetupVisible, quickSetupFinishRequest, initQuickSetup, writeQuickSetupField,

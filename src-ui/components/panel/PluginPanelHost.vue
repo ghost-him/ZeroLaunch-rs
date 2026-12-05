@@ -8,6 +8,7 @@
       :is="panelComponent"
       v-if="panelComponent"
       v-bind="panelProps"
+      @contextmenu="(x: number, y: number, items: CtxItem[]) => emit('contextmenu', x, y, items)"
     />
     <div v-else class="fallback-panel">
       <n-text depth="3">{{ $t('pluginPanel.unavailable.title') }}</n-text>
@@ -22,11 +23,16 @@ import { computed } from 'vue'
 import { NText } from 'naive-ui'
 import { usePluginStore } from '@/stores/plugin-store'
 import { useSearchStore } from '@/stores/search-store'
+import type { CtxItem } from '../layout/ContextMenu.vue'
 
 const props = defineProps<{
   panelType: string
   panelData: unknown
   immersive?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'contextmenu', x: number, y: number, items: CtxItem[]): void
 }>()
 
 const pluginStore = usePluginStore()

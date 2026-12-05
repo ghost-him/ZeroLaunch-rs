@@ -184,6 +184,34 @@ pub enum ConfirmRequestPayload {
     },
 }
 
+/// 固定候选项请求载荷 —— `bridge_pin_candidate` 的 IPC 请求契约（Deserialize 侧）。
+#[derive(Deserialize, Debug)]
+pub struct PinCandidatePayload {
+    /// 目标候选项 ID。
+    #[serde(rename = "candidateId")]
+    candidate_id: u64,
+    /// 候选缓存世代：后端校验与当前缓存一致，防止刷新后 id 漂移固定错误候选。
+    #[serde(rename = "candidateGeneration")]
+    candidate_generation: u64,
+    /// 该候选项的默认动作 ID（与列表回车语义一致，执行时经 resolve 校验）。
+    #[serde(rename = "actionId")]
+    action_id: String,
+}
+
+/// 执行固定项请求载荷 —— `bridge_execute_pinned` 的 IPC 请求契约（Deserialize 侧）。
+#[derive(Deserialize, Debug)]
+pub struct ExecutePinnedPayload {
+    /// 固定项下标（面板下发的 `index`）。
+    #[serde(rename = "index")]
+    index: usize,
+    /// 面板下发时的名称快照（变化时拒绝执行防点 A 启动 B）。
+    #[serde(rename = "name")]
+    name: String,
+    /// 面板下发时的目标快照（变化时拒绝执行防点 A 启动 B）。
+    #[serde(rename = "target")]
+    target: String,
+}
+
 /// 确认执行响应 —— 由 `route_confirm` 返回的 `RoutedConfirm` 映射而来（IPC 序列化契约）。
 /// Executed 表示动作已执行完成；EnterParamPanel 表示确认后需要更多用户输入
 /// （参数面板，核心程序专属形态——载荷自包含：候选 ID + 参数个数，
@@ -514,6 +542,86 @@ pub async fn bridge_confirm(
             candidate_generation: session_dispatcher.get_candidates_generation(),
         },
     })
+}
+
+/// 固定候选项到固定面板（右键「固定到面板」）。
+///
+/// 去重：同目标已存在时返回既有下标，不重复追加。返回固定项下标。
+#[tauri::command]
+#[tracing::instrument(skip(state, payload), fields(trace_id))]
+pub async fn bridge_pin_candidate(
+    state: tauri::State<'_, Arc<AppState>>,
+    payload: PinCandidatePayload,
+) -> Result<usize, BridgeError> {
+    let trace_id = crate::utils::trace_id::generate_trace_id();
+    tracing::Span::current().record("trace_id", trace_id.as_str());
+    let session_dispatcher = state.get_session_dispatcher();
+    session_dispatcher
+        .pin_candidate(
+            payload.candidate_id as CandidateId,
+            payload.candidate_generation,
+            &payload.action_id,
+        )
+        .await
+        .with_trace_id(&trace_id)
+}
+
+/// 执行固定项（固定面板磁贴点击/回车）。
+///
+/// name/target 为面板下发时的快照：固定项被改动时拒绝执行。失败时窗口已隐藏，
+/// 沿用 bridge_confirm 的系统通知兜底（成功无动作，失败由后端通知）。
+#[tauri::command]
+#[tracing::instrument(skip(state, payload), fields(trace_id))]
+pub async fn bridge_execute_pinned(
+    state: tauri::State<'_, Arc<AppState>>,
+    payload: ExecutePinnedPayload,
+) -> Result<(), BridgeError> {
+    let trace_id = crate::utils::trace_id::generate_trace_id();
+    tracing::Span::current().record("trace_id", trace_id.as_str());
+    let session_dispatcher = state.get_session_dispatcher();
+    if let Err(e) = session_dispatcher
+        .execute_pinned(payload.index, &payload.name, &payload.target)
+        .await
+    {
+        let bridge_err: BridgeError = BridgeError::from(e).with_trace_id(&trace_id);
+        let msg = format!("执行失败: {}", bridge_err.message);
+        state.get_host_api().notify("ZeroLaunch", &msg).await;
+        return Err(bridge_err);
+    }
+    Ok(())
+}
+
+/// 取消固定（固定面板磁贴右键菜单）：按下标移除条目。返回剩余条目数。
+#[tauri::command]
+#[tracing::instrument(skip(state), fields(trace_id))]
+pub async fn bridge_unpin_pinned(
+    state: tauri::State<'_, Arc<AppState>>,
+    index: usize,
+) -> Result<usize, BridgeError> {
+    let trace_id = crate::utils::trace_id::generate_trace_id();
+    tracing::Span::current().record("trace_id", trace_id.as_str());
+    let session_dispatcher = state.get_session_dispatcher();
+    session_dispatcher
+        .unpin_pinned(index)
+        .await
+        .with_trace_id(&trace_id)
+}
+
+/// 固定项排序（固定面板拖拽排序）：将 from 下标条目移动到 to 下标处。返回剩余条目数。
+#[tauri::command]
+#[tracing::instrument(skip(state), fields(trace_id))]
+pub async fn bridge_move_pinned(
+    state: tauri::State<'_, Arc<AppState>>,
+    from: usize,
+    to: usize,
+) -> Result<usize, BridgeError> {
+    let trace_id = crate::utils::trace_id::generate_trace_id();
+    tracing::Span::current().record("trace_id", trace_id.as_str());
+    let session_dispatcher = state.get_session_dispatcher();
+    session_dispatcher
+        .move_pinned(from, to)
+        .await
+        .with_trace_id(&trace_id)
 }
 
 // ============================================================================

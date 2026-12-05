@@ -48,6 +48,7 @@
           v-if="uiMode === 'plugin_panel' && searchStore.panelType"
           :panel-type="searchStore.panelType"
           :panel-data="searchStore.panelData"
+          @contextmenu="onShowCtxMenu"
         />
 
         <Footer

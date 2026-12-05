@@ -9,8 +9,12 @@
 //! 具备会话写入能力；CLI（`route_query_cli`）与插件面板（`route_query_panel`）为
 //! 只读辅助路径，结构上不具备改写活动会话、推送事件的能力。
 
+// 宿主固定面板（空查询固定入口的宿主内置实现，见文件内文档）。
+mod pinned_panel;
+
 use dashmap::DashSet;
 use parking_lot::{Mutex, RwLock};
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -302,6 +306,8 @@ pub struct SessionDispatcher {
     search_state: RwLock<SearchSubState>,
     /// 当前会话的系统参数快照（唤醒时捕获，执行动作时消费）。
     parameter_snapshot: Arc<Mutex<ParameterSnapshot>>,
+    /// 固定面板图标兜底缓存（手填条目无落盘图标时按需解析复用，key 为 `target_type\0target`）。
+    pinned_icon_cache: RwLock<HashMap<String, String>>,
     /// 插件运行时组件注册中心（管道重建工厂）。
     components: PluginComponentRegistry,
     /// 上次构建管道时的 top_k 值。
@@ -341,6 +347,7 @@ impl SessionDispatcher {
             i18n: RwLock::new(None),
             search_state: RwLock::new(SearchSubState::Search),
             parameter_snapshot: Arc::new(Mutex::new(ParameterSnapshot::empty())),
+            pinned_icon_cache: RwLock::new(HashMap::new()),
             components: PluginComponentRegistry::new(),
             last_top_k: RwLock::new(10),
             last_refresh: Mutex::new(None),
@@ -386,11 +393,15 @@ impl SessionDispatcher {
     }
 
     /// 规范化前端面板类型：第三方插件统一为 `third-party:<plugin_id>`
-    /// （前端按插件 id 注册 provider）；内置插件保留自定义 panel_type。
+    /// （前端按插件 id 注册 provider）；内置插件与宿主固定面板保留自定义 panel_type。
     ///
     /// kind 在函数内部解析，调用点不接触 `PluginKind`；元数据缺失属宿主状态异常，
     /// 保留原值并告警（面板仍可渲染，仅 provider 匹配可能回落）。
     fn normalize_panel_type(&self, plugin_id: &str, panel_type: &str) -> String {
+        // 宿主固定面板不进入插件注册表：panel_type 即前端 provider key，原样保留。
+        if pinned_panel::is_pinned_owner(plugin_id) {
+            return panel_type.to_string();
+        }
         match self.plugin_registry.get_metadata(plugin_id).map(|m| m.kind) {
             Some(PluginKind::ThirdParty) => format!("third-party:{}", plugin_id),
             Some(PluginKind::Builtin) => panel_type.to_string(),
@@ -953,6 +964,89 @@ impl SessionDispatcher {
         })
     }
 
+    /// 空查询认领查找：已启用行内插件中声明 `claims_empty_query` 者按 `(priority, plugin_id)` 取胜者。
+    ///
+    /// 调用点只认 trait（内置进程内直调、远端走适配器默认 `false`），不按 kind 分支；
+    /// 形态过滤与 `locate_plugin` 同口径（仅 Inline 参与路由）。
+    fn find_empty_plugin(&self) -> Option<LocatedPlugin> {
+        let mut hits: Vec<(u32, Arc<PluginMetadata>)> = self
+            .plugin_registry
+            .get_all_with_metadata()
+            .into_iter()
+            .filter(|(plugin, metadata)| {
+                metadata.mode == PluginMode::Inline
+                    && self.enabled_plugins.contains(metadata.id.as_str())
+                    && plugin.claims_empty_query()
+            })
+            .map(|(_, metadata)| (metadata.priority, metadata))
+            .collect();
+        hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        hits.into_iter().next().map(|(_, metadata)| LocatedPlugin {
+            plugin_id: metadata.id.clone(),
+            search_term: String::new(),
+            match_model: None,
+        })
+    }
+
+    /// 空查询插件执行：认领插件的 `query` 直调（派生查询词恒为空串，不参与触发词路由）。
+    ///
+    /// 返回 `Ok(None)` 表示插件交回（响应 `Empty`，如固定面板无配置时），调用方回落传统空查询语义；
+    /// 插件处理失败按路由命中失败处理（不静默回落默认搜索，沿 IPC 错误通道上报）。
+    /// 参数：trace_id - 追踪标识；query - 原始查询；gate - 查询版本门控；located - 认领裁决产物。
+    #[tracing::instrument(skip(self, query, gate, located), fields(trace_id = %trace_id))]
+    async fn route_empty_plugin(
+        &self,
+        trace_id: &str,
+        query: &Query,
+        gate: &QueryRevisionGate,
+        located: LocatedPlugin,
+    ) -> Result<Option<RoutedQuery>, SessionDispatcherError> {
+        let plugin = self
+            .plugin_registry
+            .get(&located.plugin_id)
+            .ok_or_else(|| {
+                SessionDispatcherError::InvalidState(format!(
+                    "空查询插件不存在: {}",
+                    located.plugin_id
+                ))
+            })?;
+        let mut ctx = PluginContext::new(trace_id);
+        ctx.with_query(trace_id.to_string());
+        ctx.set_query_revision_gate(gate.clone());
+        ctx.query_channel = QueryChannel::Ui;
+        ctx.locale = self.current_locale();
+        let plugin_query = Query {
+            id: query.id.clone(),
+            raw_query: query.raw_query.clone(),
+            search_term: String::new(),
+            confirm: false,
+        };
+        let mut plugin_ctx = ctx.clone();
+        plugin_ctx.with_plugin_id(located.plugin_id.clone());
+        match plugin.query(&plugin_ctx, &plugin_query).await {
+            Ok(QueryResponse::Empty) => Ok(None),
+            Ok(response) => {
+                if self.is_query_stale(Some(gate)) {
+                    return Ok(Some(self.routed_from(EvaluatedQuery {
+                        response: QueryResponse::Empty,
+                        owner: Some(located.plugin_id),
+                        current: false,
+                        match_model: located.match_model,
+                    })));
+                }
+                let evaluated = EvaluatedQuery {
+                    response,
+                    owner: Some(located.plugin_id),
+                    current: true,
+                    match_model: located.match_model,
+                };
+                self.apply_session_projection(&evaluated);
+                Ok(Some(self.routed_from(evaluated)))
+            }
+            Err(e) => Err(SessionDispatcherError::PluginError(e.to_string())),
+        }
+    }
+
     /// 查询求值：显式插件直调（面板通道）→ 插件；触发词命中 → 插件；否则 → 默认搜索。
     ///
     /// `explicit_plugin_id` 为 Some 时跳过触发词路由，直接查询指定插件；为 None 时
@@ -1265,7 +1359,8 @@ impl SessionDispatcher {
     }
 
     /// UI 查询入口（搜索栏输入）——唯一允许改写会话状态的查询入口。
-    /// 两条路径：空查询且关闭常驻结果框 → 结束会话；其余 → 求值后写入会话投影。
+    /// 四条路径：空查询且有固定项 → 宿主固定面板；空查询且有认领插件 → 插件面板
+    /// （交回时回落传统语义）；空查询且关闭常驻结果框 → 结束会话；其余 → 求值后写入会话投影。
     /// 参数：trace_id - 追踪标识；query - 查询。
     /// 返回：路由响应（含会话代际与归属）。
     pub async fn route_query_ui(
@@ -1275,16 +1370,35 @@ impl SessionDispatcher {
     ) -> Result<RoutedQuery, SessionDispatcherError> {
         // 版本门控先分配：空查询同样取代在途查询（慢响应不得覆盖退出后的投影）。
         let gate = self.next_gate();
-        // 空查询 = 前端的"无会话"请求：关闭常驻结果框时无可展示的会话内容，
-        // 直接结束会话（含默认搜索子状态清理），不进入搜索管道。
-        // 前端因此无需在退出/回退路径上显式声明会话结束。
-        if query.search_term.trim().is_empty() && !self.is_home_enabled() {
-            self.reset_session(true);
-            return Ok(RoutedQuery {
-                response: QueryResponse::Empty,
-                generation: self.current_generation(),
-                plugin_id: None,
-            });
+        if query.search_term.trim().is_empty() {
+            // 宿主固定面板（内置功能）：用户编排优先于插件认领与传统主页。
+            let pins = self.pinned_panels();
+            if !pins.is_empty() {
+                if let Some(routed) = self.route_pinned_panel(trace_id, &gate, pins).await? {
+                    return Ok(routed);
+                }
+            }
+            // 空查询认领（行内插件专属）：命中则由插件渲染；
+            // 插件交回（返回 Empty）则回落传统语义，保持未配置时行为不变。
+            if let Some(located) = self.find_empty_plugin() {
+                if let Some(routed) = self
+                    .route_empty_plugin(trace_id, query, &gate, located)
+                    .await?
+                {
+                    return Ok(routed);
+                }
+            }
+            // 空查询 = 前端的"无会话"请求：关闭常驻结果框时无可展示的会话内容，
+            // 直接结束会话（含默认搜索子状态清理），不进入搜索管道。
+            // 前端因此无需在退出/回退路径上显式声明会话结束。
+            if !self.is_home_enabled() {
+                self.reset_session(true);
+                return Ok(RoutedQuery {
+                    response: QueryResponse::Empty,
+                    generation: self.current_generation(),
+                    plugin_id: None,
+                });
+            }
         }
         let evaluated = self
             .evaluate_query(trace_id, query, QueryChannel::Ui, None, Some(&gate))
@@ -1341,6 +1455,12 @@ impl SessionDispatcher {
         match &session.owner {
             SessionOwner::Plugin(identity) => {
                 let plugin_id = &identity.plugin_id;
+                // 宿主固定面板不经插件注册表：确认/执行走专用固定面板命令，此处显式拒绝。
+                if pinned_panel::is_pinned_owner(plugin_id) {
+                    return Err(SessionDispatcherError::InvalidState(
+                        "固定面板请经 bridge_execute_pinned 执行".to_string(),
+                    ));
+                }
                 // 插件面板内执行：面板动作/默认动作统一经 execute_action 转发。
                 let plugin = self.plugin_registry.get(plugin_id).ok_or_else(|| {
                     SessionDispatcherError::InvalidState(format!("插件不存在: {}", plugin_id))
@@ -1605,10 +1725,35 @@ impl SessionDispatcher {
                 }
             });
         }
+        // 回车等同 Shift+Enter 的改写、执行器解析、唤醒失败回退均在公共尾段完成
+        // （与固定面板执行共用，行为单点维护，见 execute_with_context）。
+        self.execute_with_context(
+            &exec_ctx,
+            action_id,
+            started,
+            &format!("candidate:{}", candidate_id),
+        )
+        .await
+    }
+
+    /// 执行器直调公共尾段：唤醒改写 → 解析执行 → 唤醒失败回退。
+    ///
+    /// 候选确认与固定项执行的唯一公共路径；路由裁决一律经 `resolve`/`resolve_fallback`
+    /// 查找接口完成，`get_actions` 仅用于展示永不参与路由。
+    /// 参数：exec_ctx - 执行上下文；action_id - 动作 ID；started - 确认入口计时起点；
+    ///       scope - 日志作用域（候选项 `candidate:{id}` / 固定项 `pinned:{index}`）。
+    /// 返回：Ok(()) 或执行错误。
+    async fn execute_with_context(
+        &self,
+        exec_ctx: &ExecutionContext,
+        action_id: &str,
+        started: Instant,
+        scope: &str,
+    ) -> Result<(), ConfirmError> {
         // 回车等同 Shift+Enter：开启后默认动作改走显式唤醒动作，失败回退与
         // Shift+Enter 完全一致（launch_new_on_failure 决定是否启动新实例）。
         // 目标类型未注册唤醒动作时保持原动作（网址、命令、插件候选等）。
-        let action_id = if self.enter_wakes_first(action_id, &exec_ctx) {
+        let action_id = if self.enter_wakes_first(action_id, exec_ctx) {
             ACTION_ACTIVATE_WINDOW
         } else {
             action_id
@@ -1618,9 +1763,10 @@ impl SessionDispatcher {
         // PluginWakeExecutor 处理，统一经本管道。
         let executor = {
             let registry = self.executor_registry.read();
-            registry.resolve(&exec_ctx, action_id).map_err(|e| {
+            registry.resolve(exec_ctx, action_id).map_err(|e| {
                 // 解析失败意味着「这个目标没有该动作」或注册冲突，用户侧表现为「回车没反应」。
                 error!(
+                    scope = scope,
                     candidate = %exec_ctx.display_name,
                     action = %action_id,
                     error = %e,
@@ -1630,12 +1776,12 @@ impl SessionDispatcher {
             })?
         };
 
-        match executor.execute(&exec_ctx, action_id).await {
+        match executor.execute(exec_ctx, action_id).await {
             Ok(()) => {
                 info!(
-                    "[执行成功] candidate='{}' (id={}), action='{}', duration_ms={}",
+                    "[执行成功] {} '{}', action='{}', duration_ms={}",
+                    scope,
                     exec_ctx.display_name,
-                    candidate_id,
                     action_id,
                     started.elapsed().as_millis() as u64
                 );
@@ -1651,9 +1797,10 @@ impl SessionDispatcher {
                     let fallback_executor = {
                         let registry = self.executor_registry.read();
                         registry
-                            .resolve_fallback(&exec_ctx, &fallback_action)
+                            .resolve_fallback(exec_ctx, &fallback_action)
                             .map_err(|e| {
                                 error!(
+                                    scope = scope,
                                     candidate = %exec_ctx.display_name,
                                     action = %fallback_action,
                                     error = %e,
@@ -1663,10 +1810,11 @@ impl SessionDispatcher {
                             })?
                     };
                     fallback_executor
-                        .execute(&exec_ctx, &fallback_action)
+                        .execute(exec_ctx, &fallback_action)
                         .await
                         .map_err(|e| {
                             error!(
+                                scope = scope,
                                 candidate = %exec_ctx.display_name,
                                 action = %fallback_action,
                                 error = %e,
@@ -1676,17 +1824,17 @@ impl SessionDispatcher {
                             ConfirmError(e.to_string())
                         })?;
                     info!(
-                        "[执行成功] candidate='{}' (id={}), action='{}' (fallback from '{}'), duration_ms={}",
+                        "[执行成功] {} '{}', action='{}' (fallback from '{}'), duration_ms={}",
+                        scope,
                         exec_ctx.display_name,
-                        candidate_id,
                         fallback_action,
                         action_id,
                         started.elapsed().as_millis() as u64
                     );
                 } else {
                     info!(
-                        "[执行忽略] candidate='{}' (id={}), activation failed for '{}', fallback disabled",
-                        exec_ctx.display_name, candidate_id, action_id
+                        "[执行忽略] {} '{}', activation failed for '{}', fallback disabled",
+                        scope, exec_ctx.display_name, action_id
                     );
                 }
                 Ok(())
@@ -1694,6 +1842,7 @@ impl SessionDispatcher {
             Err(e) => {
                 // 失败必须带候选与动作：否则线上只有 IPC 错误串，无法知道「哪个条目、哪个动作」挂了。
                 error!(
+                    scope = scope,
                     candidate = %exec_ctx.display_name,
                     action = %action_id,
                     error = %e,
@@ -1794,11 +1943,16 @@ impl SessionDispatcher {
         emitter(event);
     }
 
-    /// 解析插件交互契约 —— 注册中心查不到时按宿主默认键降级并告警。
+    /// 解析插件交互契约 —— 注册中心查不到时按宿主默认键降级并告警
+    /// （宿主固定面板的归属不在注册表，其契约固定为宿主默认值，不告警）。
     ///
     /// 该状态可由用户操作稳定到达（卸载/禁用与在途查询并发：查询返回后写入投影时插件已注销），
     /// 故只降级不 panic。
     fn resolve_interaction(&self, identity: &PluginIdentity) -> PanelInteraction {
+        // 宿主固定面板的交互契约即宿主默认值（不经插件注册表，不告警）。
+        if pinned_panel::is_pinned_owner(&identity.plugin_id) {
+            return PanelInteraction::default();
+        }
         match self.plugin_registry.get(&identity.plugin_id) {
             Some(plugin) => plugin.interaction_policy(),
             None => {
@@ -2273,7 +2427,7 @@ mod tests {
     use crate::core::config::setting_builders::SchemaBuilder;
     use async_trait::async_trait;
     use zerolaunch_plugin_api::config::{
-        ComponentCore, ComponentType, Configurable, SettingDefinition,
+        ComponentCore, ComponentType, ConfigError, Configurable, SettingDefinition,
     };
     use zerolaunch_plugin_api::mock::helpers::mock_platform_services;
     use zerolaunch_plugin_api::mock::*;
@@ -2331,6 +2485,10 @@ mod tests {
         core: ComponentCore,
         /// 自定义匹配结果：None = 不覆盖（跑与生产默认实现同一份关键词判定）；Some = 覆盖返回值。
         custom_verdict: Option<bool>,
+        /// 空查询认领响应：None = 不认领（默认）；Some = 认领且 `query` 返回该响应
+        /// （`Empty` 表示交回、回落传统空查询语义；`CustomPanel` 表示接管渲染）。
+        /// 仅限本文件测试模块内使用，供空查询认领路由测试构造认领桩。
+        empty_claim_response: Option<QueryResponse>,
     }
 
     impl TriggerStubPlugin {
@@ -2386,6 +2544,7 @@ mod tests {
                     0,
                 ),
                 custom_verdict: None,
+                empty_claim_response: None,
             }
         }
 
@@ -2394,6 +2553,27 @@ mod tests {
         fn with_custom_matcher(trigger: &str, matched: bool) -> Self {
             let mut plugin = Self::with_trigger(trigger);
             plugin.custom_verdict = Some(matched);
+            plugin
+        }
+
+        /// 空查询认领桩（接管渲染）：`query` 返回行内面板，`claims_empty_query` 为 true。
+        /// 仅限本文件测试模块内使用，供空查询认领路由测试构造认领桩。
+        fn with_empty_claim_panel(id: &str) -> Self {
+            let mut plugin = Self::with_trigger_and_id("zz-empty-stub", id);
+            plugin.empty_claim_response = Some(QueryResponse::CustomPanel {
+                panel_type: "test-empty".to_string(),
+                data: serde_json::json!({}),
+                actions: Vec::new(),
+                keep_search_bar: true,
+            });
+            plugin
+        }
+
+        /// 空查询认领桩（交回）：`query` 返回 `Empty`，`claims_empty_query` 为 true。
+        /// 仅限本文件测试模块内使用，供认领后交回传统语义的回落测试。
+        fn with_empty_claim_empty(id: &str) -> Self {
+            let mut plugin = Self::with_trigger_and_id("zz-empty-stub", id);
+            plugin.empty_claim_response = Some(QueryResponse::Empty);
             plugin
         }
     }
@@ -2423,7 +2603,15 @@ mod tests {
             _ctx: &PluginContext,
             _query: &Query,
         ) -> Result<QueryResponse, PluginError> {
-            Ok(QueryResponse::Empty)
+            Ok(self
+                .empty_claim_response
+                .clone()
+                .unwrap_or(QueryResponse::Empty))
+        }
+
+        /// 空查询认领：构造时给定认领响应即认领否则不认领。
+        fn claims_empty_query(&self) -> bool {
+            self.empty_claim_response.is_some()
         }
 
         /// 查询匹配：未指定自定义结果时，按生产默认实现同一份共享关键词判定作答。
@@ -3357,6 +3545,104 @@ mod tests {
         dispatcher.set_config_manager(cm);
     }
 
+    /// 固定面板配置桩：组件 id 为 `pinned-panel-config`，对外暴露给定条目 JSON。
+    /// 仅限本文件测试模块内使用，供宿主固定面板路由/固定/执行测试构造数据。
+    struct PinnedConfigStub {
+        /// 组件身份元数据（component_id 必须为 "pinned-panel-config"）。
+        core: ComponentCore,
+        /// 对外暴露的固定条目（`get_settings`/`apply_settings` 直通读写供落盘路径测试）。
+        items: RwLock<serde_json::Value>,
+    }
+
+    impl PinnedConfigStub {
+        /// 以给定条目数组构造。
+        fn new(items: serde_json::Value) -> Self {
+            Self {
+                core: ComponentCore::new(
+                    "pinned-panel-config".to_string(),
+                    "固定面板桩".to_string(),
+                    String::new(),
+                    ComponentType::Core,
+                    0,
+                ),
+                items: RwLock::new(items),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Configurable for PinnedConfigStub {
+        fn core(&self) -> &ComponentCore {
+            &self.core
+        }
+
+        fn setting_schema(&self) -> Vec<SettingDefinition> {
+            Vec::new()
+        }
+
+        /// 测试桩跳过 schema 校验：读写直通内存。
+        async fn validate_settings(
+            &self,
+            _settings: &serde_json::Value,
+        ) -> Result<(), ConfigError> {
+            Ok(())
+        }
+
+        fn get_settings(&self) -> serde_json::Value {
+            serde_json::json!({ "items": self.items.read().clone() })
+        }
+
+        async fn apply_settings(&self, settings: serde_json::Value) -> Result<(), ConfigError> {
+            // 仅接受 items 数组：注册时回填的默认空对象不得清空已有条目。
+            if let Some(items) = settings.get("items") {
+                if items.is_array() {
+                    *self.items.write() = items.clone();
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// 注入承载固定条目的 ConfigManager（目录按用例区分避免并行测试互相干扰）。
+    async fn set_pinned_items(dispatcher: &SessionDispatcher, tag: &str, items: serde_json::Value) {
+        let cm = Arc::new(ConfigManager::new(
+            std::env::temp_dir().join(format!("zl-pinned-test-{tag}")),
+        ));
+        cm.register(Arc::new(PinnedConfigStub::new(items))).await;
+        dispatcher.set_config_manager(cm);
+    }
+
+    /// 注入同时承载固定条目与唤醒开关的 ConfigManager（同一管理器内注册双桩，
+    /// 避免后注册覆盖先注册：`set_config_manager` 整实例替换）。
+    async fn set_pinned_and_wake(
+        dispatcher: &SessionDispatcher,
+        tag: &str,
+        items: serde_json::Value,
+        wake_existing_first: bool,
+        launch_new_on_failure: bool,
+    ) {
+        let cm = Arc::new(ConfigManager::new(
+            std::env::temp_dir().join(format!("zl-pinned-wake-test-{tag}")),
+        ));
+        cm.register(Arc::new(WindowBehaviorStub::with_wake(
+            wake_existing_first,
+            launch_new_on_failure,
+        )))
+        .await;
+        cm.register(Arc::new(PinnedConfigStub::new(items))).await;
+        dispatcher.set_config_manager(cm);
+    }
+
+    /// 单条固定项 JSON（测试夹具构造）。
+    fn pinned_item(name: &str, target_type: &str, target: &str) -> serde_json::Value {
+        serde_json::json!({
+            "name": name,
+            "target_type": target_type,
+            "target": target,
+            "icon": "",
+        })
+    }
+
     /// 记录型执行器桩：App 目标声明默认动作 execute、非默认动作 execute_admin 与唤醒动作。
     /// `fail_wake` 为 true 时唤醒动作返回 ActivationFailed（模拟窗口未找到）。
     struct RecordingExecutor {
@@ -3820,6 +4106,471 @@ mod tests {
             "常驻结果框开启时空查询进入搜索形态（主页）"
         );
         assert_eq!(active_plugin_id(&dispatcher), None);
+    }
+
+    /// 空查询认领：已启用的行内认领插件接管渲染（会话归属为该插件，传统主页不再生效）。
+    #[tokio::test]
+    async fn empty_ui_query_routes_to_claiming_plugin() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, true).await;
+        let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_panel("test.empty"));
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        match &routed.response {
+            QueryResponse::CustomPanel {
+                panel_type,
+                keep_search_bar,
+                ..
+            } => {
+                assert_eq!(panel_type, "test-empty");
+                assert!(keep_search_bar, "认领面板须保留搜索栏（行内形态）");
+            }
+            other => panic!("空查询应由认领插件接管，实际: {:?}", other),
+        }
+        assert_eq!(routed.plugin_id.as_deref(), Some("test.empty"));
+        assert_eq!(
+            active_plugin_id(&dispatcher),
+            Some("test.empty".to_string()),
+            "认领插件应建立插件会话"
+        );
+        assert_eq!(dispatcher.current_view_str(), "plugin_panel");
+    }
+
+    /// 认领插件交回（返回 Empty，如固定面板无配置时）→ 回落传统语义（此处主页关闭则结束会话）。
+    #[tokio::test]
+    async fn empty_claim_empty_falls_back_when_home_disabled() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_empty("test.empty"));
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        assert!(
+            matches!(routed.response, QueryResponse::Empty),
+            "交回后应返回空响应"
+        );
+        assert_eq!(routed.plugin_id, None);
+        assert_eq!(active_plugin_id(&dispatcher), None, "交回后应结束会话");
+        assert_eq!(dispatcher.current_view_str(), "none");
+    }
+
+    /// 认领插件交回 + 主页开启 → 回落主页搜索（未配置时行为与过去一致）。
+    #[tokio::test]
+    async fn empty_claim_empty_falls_back_to_home_when_enabled() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        dispatcher.set_search_pipeline(SearchPipeline::without_engine(Vec::new(), 10));
+        set_home_setting(&dispatcher, true).await;
+        let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_empty("test.empty"));
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
+
+        dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        assert_eq!(
+            dispatcher.current_view_str(),
+            "search",
+            "交回后应回落主页搜索"
+        );
+        assert_eq!(active_plugin_id(&dispatcher), None);
+    }
+
+    /// 非空输入不受空查询认领影响（认领插件的 match_query 默认不劫持，照常走触发词/默认搜索）。
+    #[tokio::test]
+    async fn nonempty_query_ignores_empty_claim() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_panel("test.empty"));
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
+
+        let query = Query {
+            id: "trace".to_string(),
+            raw_query: "hello".to_string(),
+            search_term: "hello".to_string(),
+            confirm: false,
+        };
+        let routed = dispatcher
+            .route_query_ui("trace-1", &query)
+            .await
+            .expect("非空查询应成功");
+
+        assert_eq!(routed.plugin_id, None, "非空输入不得路由到认领插件");
+        assert_eq!(active_plugin_id(&dispatcher), None);
+    }
+
+    /// 面板形态插件的认领声明被忽略（仅 Inline 参与空查询路由，与触发词路由同口径）。
+    #[tokio::test]
+    async fn panel_mode_claim_is_ignored() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        let mut plugin = TriggerStubPlugin::with_empty_claim_panel("test.empty");
+        plugin.metadata.mode = PluginMode::Panel;
+        let plugin = Arc::new(plugin);
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        assert!(
+            matches!(routed.response, QueryResponse::Empty),
+            "面板形态不得认领空查询"
+        );
+        assert_eq!(routed.plugin_id, None);
+    }
+
+    /// 禁用的认领插件不参与路由（回落传统语义）。
+    #[tokio::test]
+    async fn disabled_claim_is_ignored() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_panel("test.empty"));
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), false);
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        assert!(
+            matches!(routed.response, QueryResponse::Empty),
+            "禁用插件不得认领空查询"
+        );
+        assert_eq!(routed.plugin_id, None);
+    }
+
+    /// 多插件认领时按 (priority, plugin_id) 裁决（与触发词路由同一确定性规则）。
+    #[tokio::test]
+    async fn empty_claim_priority_wins() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        let mut low = TriggerStubPlugin::with_empty_claim_panel("test.b");
+        low.metadata.priority = 20;
+        let mut high = TriggerStubPlugin::with_empty_claim_panel("test.a");
+        high.metadata.priority = 5;
+        let low = Arc::new(low);
+        let high = Arc::new(high);
+        dispatcher.register_plugin(low.clone(), low.metadata_arc(), true);
+        dispatcher.register_plugin(high.clone(), high.metadata_arc(), true);
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        assert_eq!(
+            routed.plugin_id.as_deref(),
+            Some("test.a"),
+            "优先级数值小者胜出"
+        );
+    }
+
+    /// 宿主固定面板：有固定项时空查询渲染面板（会话归属为保留字，不进注册表）。
+    #[tokio::test]
+    async fn pinned_panels_render_on_empty_query() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        set_pinned_items(
+            &dispatcher,
+            "render",
+            serde_json::json!([pinned_item("记事本", "App", "notepad.exe")]),
+        )
+        .await;
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        match &routed.response {
+            QueryResponse::CustomPanel {
+                panel_type,
+                keep_search_bar,
+                ..
+            } => {
+                assert_eq!(panel_type, "pinned");
+                assert!(keep_search_bar, "固定面板须保留搜索栏（行内形态）");
+            }
+            other => panic!("空查询应渲染固定面板，实际: {:?}", other),
+        }
+        assert_eq!(
+            routed.plugin_id.as_deref(),
+            Some(pinned_panel::PINNED_PANEL_OWNER)
+        );
+        assert_eq!(
+            active_plugin_id(&dispatcher),
+            Some(pinned_panel::PINNED_PANEL_OWNER.to_string())
+        );
+        assert_eq!(dispatcher.current_view_str(), "plugin_panel");
+    }
+
+    /// 有固定项时优先于插件认领（用户编排高于扩展认领）。
+    #[tokio::test]
+    async fn pinned_panels_take_precedence_over_claim() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        set_pinned_items(
+            &dispatcher,
+            "precedence",
+            serde_json::json!([pinned_item("记事本", "App", "notepad.exe")]),
+        )
+        .await;
+        let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_panel("test.empty"));
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        assert_eq!(
+            routed.plugin_id.as_deref(),
+            Some(pinned_panel::PINNED_PANEL_OWNER)
+        );
+    }
+
+    /// 固定项全部被过滤（非法/含参）时回落认领插件。
+    #[tokio::test]
+    async fn pinned_panels_all_filtered_falls_back_to_claim() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        set_pinned_items(
+            &dispatcher,
+            "filtered",
+            serde_json::json!([
+                pinned_item("", "App", "notepad.exe"),
+                { "name": "x", "target_type": "Nope", "target": "y", "icon": "" },
+            ]),
+        )
+        .await;
+        let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_panel("test.empty"));
+        dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+
+        assert_eq!(routed.plugin_id.as_deref(), Some("test.empty"));
+    }
+
+    /// 右键固定：写入配置并去重（同目标返回既有下标，不重复追加）。
+    #[tokio::test]
+    async fn pin_candidate_adds_and_dedups() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        dispatcher.set_host_api(test_host_api());
+        // PinnedConfigStub 的读写直通内存：落盘断言读 pinned_panels（同一进程内内存态）。
+        set_pinned_items(&dispatcher, "pin-add", serde_json::json!([])).await;
+        let candidate_id = seed_app_candidate(&dispatcher);
+
+        let first = dispatcher
+            .pin_candidate(candidate_id, 0, ACTION_EXECUTE)
+            .await
+            .expect("固定应成功");
+        assert_eq!(first, 0);
+        let second = dispatcher
+            .pin_candidate(candidate_id, 0, ACTION_EXECUTE)
+            .await
+            .expect("重复固定应成功");
+        assert_eq!(second, 0, "同目标去重返回既有下标");
+        let items = dispatcher.pinned_panels();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "测试应用");
+        assert_eq!(items[0].target_type, "App");
+        assert_eq!(items[0].target, "test.app");
+        assert_eq!(items[0].action_id, ACTION_EXECUTE);
+    }
+
+    /// 固定项执行：唤醒关闭时走默认动作（记录实际执行序列，非仅 is_ok）。
+    #[tokio::test]
+    async fn execute_pinned_runs_default_action_when_wake_disabled() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        let executed = Arc::new(Mutex::new(Vec::new()));
+        dispatcher.register_executor(Arc::new(RecordingExecutor::new(executed.clone(), false)));
+        set_pinned_and_wake(
+            &dispatcher,
+            "exec-off",
+            serde_json::json!([{
+                "name": "测试应用",
+                "target_type": "App",
+                "target": "test.app",
+                "icon": ""
+            }]),
+            false,
+            true,
+        )
+        .await;
+
+        dispatcher
+            .execute_pinned(0, "测试应用", "test.app")
+            .await
+            .expect("固定项执行应成功");
+        assert_eq!(
+            *executed.lock(),
+            vec![ACTION_EXECUTE.to_string()],
+            "唤醒关闭时执行固定时捕获的默认动作"
+        );
+    }
+
+    /// 固定项执行：唤醒开启时默认动作改走唤醒动作（与候选确认同路径）。
+    #[tokio::test]
+    async fn execute_pinned_rewrites_to_wake_action_when_enabled() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        let executed = Arc::new(Mutex::new(Vec::new()));
+        dispatcher.register_executor(Arc::new(RecordingExecutor::new(executed.clone(), false)));
+        set_pinned_and_wake(
+            &dispatcher,
+            "exec-on",
+            serde_json::json!([{
+                "name": "测试应用",
+                "target_type": "App",
+                "target": "test.app",
+                "icon": ""
+            }]),
+            true,
+            true,
+        )
+        .await;
+
+        dispatcher
+            .execute_pinned(0, "测试应用", "test.app")
+            .await
+            .expect("固定项执行应成功");
+        assert_eq!(
+            *executed.lock(),
+            vec![ACTION_ACTIVATE_WINDOW.to_string()],
+            "唤醒开启时默认动作改走显式唤醒动作"
+        );
+    }
+
+    /// 固定项执行：下标越界与快照不一致均拒绝（防点 A 启动 B）。
+    #[tokio::test]
+    async fn execute_pinned_rejects_stale_payload() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_pinned_items(
+            &dispatcher,
+            "stale",
+            serde_json::json!([pinned_item("记事本", "App", "notepad.exe")]),
+        )
+        .await;
+
+        assert!(
+            dispatcher
+                .execute_pinned(9, "记事本", "notepad.exe")
+                .await
+                .is_err(),
+            "越界下标应拒绝"
+        );
+        assert!(
+            dispatcher
+                .execute_pinned(0, "记事本", "other.exe")
+                .await
+                .is_err(),
+            "目标快照不一致应拒绝"
+        );
+    }
+
+    /// 取消固定：按下标移除并落盘，越界拒绝。
+    #[tokio::test]
+    async fn unpin_pinned_removes_entry() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_pinned_items(
+            &dispatcher,
+            "unpin",
+            serde_json::json!([
+                pinned_item("甲", "App", "a.exe"),
+                pinned_item("乙", "App", "b.exe"),
+            ]),
+        )
+        .await;
+
+        assert!(dispatcher.unpin_pinned(9).await.is_err(), "越界下标应拒绝");
+        let count = dispatcher.unpin_pinned(0).await.expect("取消固定应成功");
+        assert_eq!(count, 1);
+        let items = dispatcher.pinned_panels();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "乙");
+    }
+
+    /// 固定项排序：from 移动到 to 并落盘，to 越界时夹取到末尾。
+    #[tokio::test]
+    async fn move_pinned_reorders_entries() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_pinned_items(
+            &dispatcher,
+            "move",
+            serde_json::json!([
+                pinned_item("甲", "App", "a.exe"),
+                pinned_item("乙", "App", "b.exe"),
+                pinned_item("丙", "App", "c.exe"),
+            ]),
+        )
+        .await;
+
+        assert!(dispatcher.move_pinned(9, 0).await.is_err(), "越界源应拒绝");
+        dispatcher
+            .move_pinned(0, 99)
+            .await
+            .expect("排序应成功（to 夹取到末尾）");
+        let names: Vec<String> = dispatcher
+            .pinned_panels()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, vec!["乙", "丙", "甲"]);
+        dispatcher.move_pinned(2, 0).await.expect("排序应成功");
+        let names: Vec<String> = dispatcher
+            .pinned_panels()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, vec!["甲", "乙", "丙"]);
+    }
+
+    /// 固定面板会话内 bridge_confirm 被显式拒绝（执行走专用固定面板命令）。
+    #[tokio::test]
+    async fn route_confirm_rejects_pinned_panel_owner() {
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        set_home_setting(&dispatcher, false).await;
+        set_pinned_items(
+            &dispatcher,
+            "confirm-guard",
+            serde_json::json!([pinned_item("记事本", "App", "notepad.exe")]),
+        )
+        .await;
+
+        let routed = dispatcher
+            .route_query_ui("trace-1", &empty_query())
+            .await
+            .expect("空查询应成功");
+        let req = ConfirmRequest::Candidate {
+            candidate_id: 0,
+            candidate_generation: 0,
+            action_id: ACTION_EXECUTE.to_string(),
+            query_text: String::new(),
+            user_args: Vec::new(),
+            generation: routed.generation,
+        };
+        let err = dispatcher
+            .route_confirm("trace-2", req)
+            .await
+            .expect_err("固定面板会话的确认必须拒绝");
+        assert!(
+            matches!(err, SessionDispatcherError::InvalidState(_)),
+            "应为归属错误实际: {:?}",
+            err
+        );
     }
 
     /// 首次刷新经闸门放行后确实写入缓存（世代递增），而不是被合并逻辑跳过。

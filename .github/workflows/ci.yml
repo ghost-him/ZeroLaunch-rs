@@ -46,6 +46,11 @@ jobs:
       - name: Build frontend
         run: bunx vite build
 
+      - name: Entry HTML CSP guard
+        # 入口 HTML 的内联 <style>/<script> 会被 Tauri 注入 nonce，使 CSP 的 'unsafe-inline'
+        # 失效；naive-ui 运行时注入的样式会被全部拦截（设置页裸样式）。检查源码与 dist 产物。
+        run: node utils/check-entry-html.mjs
+
       - name: Copy i18n locales to src-tauri
         uses: ./.github/actions/copy-i18n
 

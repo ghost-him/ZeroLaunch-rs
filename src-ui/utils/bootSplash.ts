@@ -1,8 +1,8 @@
 /**
  * 设置窗口启动占位动画的收尾。
  *
- * 占位元素（#boot-splash）定义在 setting_window.html 的内联标记与样式中：
- * 模块脚本加载期间即可绘制品牌动画，避免设置窗口显示为空白。
+ * 占位元素（#boot-splash）与样式分别位于 setting_window.html 的标记与
+ * styles/bootSplash.css（HTML 外链）：模块脚本加载期间即可绘制品牌动画，避免设置窗口显示为空白。
  * 设置数据就绪后由 SettingsView 调用 dismissBootSplash() 淡出并移除。
  */
 

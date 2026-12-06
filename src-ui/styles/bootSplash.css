@@ -1,0 +1,43 @@
+/* 设置窗口启动占位：模块脚本加载与配置初始化期间先绘制品牌动画，避免设置窗口白屏。
+   背景取 --bg-color（外观配置写入后 `html.dark` 自动跟随应用主题）。
+   退出由 SettingsView 调用 dismissBootSplash() 淡出并移除节点。
+
+   该文件由 settings-main.ts 引入，构建期被提取为 <link> 样式表，首屏即可生效。
+   NEVER 把这段样式写回 setting_window.html 的内联 <style>：Tauri 会给 HTML 里的内联
+   <style> 注入 `nonce`（见 tauri-utils html2::inject_nonce_token），而 style-src 一旦
+   带 nonce/hash 就会让 `'unsafe-inline'` 失效，naive-ui 运行时注入的样式会被 CSP 全部
+   拦截，整个设置页退化为无样式布局（v1.5.10 的真实故障）。
+   守卫：utils/check-entry-html.mjs（CI 执行）。 */
+#boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-color);
+  transition: opacity 0.2s ease;
+}
+
+#boot-splash.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#boot-splash svg {
+  width: 96px;
+  height: 96px;
+  animation: boot-splash-spin 1.1s linear infinite;
+}
+
+@keyframes boot-splash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #boot-splash svg {
+    animation: none;
+  }
+}

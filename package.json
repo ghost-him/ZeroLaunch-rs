@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc --noEmit && vite build",
+    "build": "vue-tsc --noEmit && vite build && node utils/check-entry-html.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "prepare": "bun x husky || echo 'Husky not installed'"

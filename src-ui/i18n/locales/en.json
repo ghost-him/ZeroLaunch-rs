@@ -903,11 +903,24 @@
         "connection": "Connection",
         "models": "Models"
       },
+      "providers": {
+        "custom": "Custom"
+      },
       "fields": {
+        "provider": {
+          "label": "Provider",
+          "desc": "Presets use the official API endpoint of that provider; Custom accepts any OpenAI-compatible service",
+          "note": "The provider id becomes the model id prefix (e.g. deepseek/model-name) and decides how the model source is shown"
+        },
+        "provider_label": {
+          "label": "Provider id",
+          "desc": "Your own provider name, used as the model id prefix, e.g. my-gateway",
+          "note": "Must not contain / or whitespace, and cannot be ollama (reserved by the Ollama provider); falls back to custom when empty"
+        },
         "base_url": {
           "label": "API base URL",
-          "desc": "OpenAI-compatible endpoint, e.g. https://api.deepseek.com/v1",
-          "note": "Include the version segment; a wrong value does not fail on save, only when fetching models or chatting"
+          "desc": "OpenAI-compatible endpoint of the custom service, e.g. https://api.deepseek.com/v1",
+          "note": "Ignored when a preset provider is selected because the preset supplies the endpoint; include the version segment for custom endpoints"
         },
         "api_key": {
           "label": "API Key",

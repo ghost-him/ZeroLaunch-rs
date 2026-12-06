@@ -11,9 +11,11 @@ mod openai_compatible_provider;
 mod settings;
 
 pub use embedding_cache::EmbeddingCache;
+pub use ollama_provider::PROVIDER_ID as OLLAMA_PROVIDER_ID;
 pub use settings::{
-    ChatModelConfig, EmbeddingModelConfig, ModelEntryConfig, ModelOllamaSettings,
-    ModelOpenAiSettings,
+    effective_base_url, ChatModelConfig, EmbeddingModelConfig, ModelEntryConfig,
+    ModelOllamaSettings, ModelOpenAiSettings, CUSTOM_VENDOR_ID, DEFAULT_VENDOR_ID,
+    OPENAI_COMPATIBLE_VENDORS,
 };
 
 use self::compose::require_embedding_capability;
@@ -37,8 +39,13 @@ pub const MODEL_OPENAI_CONFIG_ID: &str = "model-openai-config";
 pub const MODEL_OLLAMA_CONFIG_ID: &str = "model-ollama-config";
 
 /// 模型管理器：聚合提供方清单并按 model_id 前缀路由调用。
+///
+/// 只承载内置提供方：第三方插件的模型能力经 `host/model.*` RPC 路由到本管理器，
+/// 不向这里注册 provider。因此重建时直接清空整表即可。
 pub struct ModelManager {
+    /// 已注册的提供方：key 为提供方标识（与 model_id 前缀一致）。
     providers: DashMap<String, Arc<dyn ModelProvider>>,
+    /// 聚合后的模型清单，refresh_models 时整体替换。
     models: RwLock<Vec<ModelInfo>>,
     /// embedding 结果缓存（可选；bootstrap 在 core handle 就绪后注入）
     cache: parking_lot::RwLock<Option<Arc<EmbeddingCache>>>,
@@ -65,30 +72,30 @@ impl ModelManager {
         self.providers.insert(provider.provider_id(), provider);
     }
 
-    /// 解注册提供方（插件卸载时调用）。
-    pub fn unregister_provider(&self, provider_id: &str) {
-        self.providers.remove(provider_id);
-    }
-
     /// 注入 embedding 缓存（启动序列中 core handle 就绪后调用）。
     pub fn set_cache(&self, cache: Arc<EmbeddingCache>) {
         *self.cache.write() = Some(cache);
     }
 
-    /// 按 ConfigManager 当前配置重建内置提供方（openai 兼容 / ollama）。
+    /// 按 ConfigManager 当前配置重建内置提供方（OpenAI 兼容 / Ollama）。
+    ///
+    /// 先清空整表再挂回两个内置提供方：厂商标识写在配置里，切换厂商后旧标识不能残留，
+    /// 否则旧模型前缀仍会路由到旧地址。表内只有内置提供方（见类型注释）。
     pub fn register_builtin_providers(&self, cm: &ConfigManager) {
-        let openai: ModelOpenAiSettings = cm
+        let mut openai: ModelOpenAiSettings = cm
             .get_settings(MODEL_OPENAI_CONFIG_ID)
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
-        self.register_provider(Arc::new(
-            openai_compatible_provider::OpenAiCompatibleProvider::new(openai),
-        ));
-
+        // 配置组件已在 apply 边界归一化；这里直接读取持久化快照时再收敛一次（幂等）。
+        openai.normalize();
         let ollama: ModelOllamaSettings = cm
             .get_settings(MODEL_OLLAMA_CONFIG_ID)
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
+        self.providers.clear();
+        self.register_provider(Arc::new(
+            openai_compatible_provider::OpenAiCompatibleProvider::new(openai),
+        ));
         self.register_provider(Arc::new(ollama_provider::OllamaProvider::new(ollama)));
     }
 

@@ -7,7 +7,7 @@
 本目录是视图层，权威源在 `.omp/`。生成物由 `utils/sync-agents-view.mjs` 重算，请勿手工编辑。
 
 - 工程纪律（always_on）：`.agents/rules/00-engineering-discipline.md`
-- 领域规则（58 条）：`.agents/rules/*.md` 由标准 flat scan 自动发现，`trigger` 由原 `scope` 生成
+- 领域规则（59 条）：`.agents/rules/*.md` 由标准 flat scan 自动发现，`trigger` 由原 `scope` 生成
 - 技能：由 `.agents/skills.json` 指向 `.omp/skills/`
 - omp 侧：`.omp/config.yml` 的 `disabledProviders: [agents]` 使其只读 `.omp/`，不重复发现本视图层
 

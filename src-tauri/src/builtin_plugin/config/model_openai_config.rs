@@ -1,7 +1,10 @@
 //! OpenAI 兼容模型服务配置组件（宿主内置模型提供方之一）。
 
 use crate::core::config::setting_builders::SchemaBuilder;
-use crate::core::model::{ModelEntryConfig, ModelOpenAiSettings, MODEL_OPENAI_CONFIG_ID};
+use crate::core::model::{
+    effective_base_url, ModelEntryConfig, ModelOpenAiSettings, CUSTOM_VENDOR_ID, DEFAULT_VENDOR_ID,
+    MODEL_OPENAI_CONFIG_ID, OLLAMA_PROVIDER_ID, OPENAI_COMPATIBLE_VENDORS,
+};
 use async_trait::async_trait;
 use parking_lot::RwLock;
 use reqwest::Client as HttpClient;
@@ -36,7 +39,7 @@ impl ModelOpenAiConfigComponent {
 
     /// 解析动作使用的连接参数。
     /// 参数：params - 前端表单当前值（可缺省）。
-    /// 返回：(base_url, api_key)；表单未提供的键回落到已保存配置。
+    /// 返回：(base_url, api_key)；预设厂商的地址取内置表，其余字段回落到已保存配置。
     fn resolve_connection(&self, params: &Value) -> (String, String) {
         let saved = self.settings.read();
         let pick = |key: &str, fallback: &str| {
@@ -46,8 +49,9 @@ impl ModelOpenAiConfigComponent {
                 .map(str::to_string)
                 .unwrap_or_else(|| fallback.to_string())
         };
+        let provider = pick("provider", &saved.provider);
         (
-            pick("base_url", &saved.base_url),
+            effective_base_url(&provider, &pick("base_url", &saved.base_url)),
             pick("api_key", &saved.api_key),
         )
     }
@@ -292,7 +296,48 @@ impl Configurable for ModelOpenAiConfigComponent {
     }
 
     fn setting_schema(&self) -> Vec<SettingDefinition> {
+        // 预设厂商选项：值即 model_id 前缀，标签带上内置地址便于核对。
+        let mut vendor_options: Vec<(String, String)> = OPENAI_COMPATIBLE_VENDORS
+            .iter()
+            .map(|vendor| {
+                (
+                    vendor.id.to_string(),
+                    format!("{} · {}", vendor.label, vendor.base_url),
+                )
+            })
+            .collect();
+        vendor_options.push((
+            CUSTOM_VENDOR_ID.to_string(),
+            t_key!("model-openai-config", "providers.custom").to_string(),
+        ));
         vec![
+            SchemaBuilder::select(
+                "provider",
+                t_key!("model-openai-config", "fields.provider.label"),
+                t_key!("model-openai-config", "fields.provider.desc"),
+            )
+            .note(t_key!("model-openai-config", "fields.provider.note"))
+            .options_with_labels(
+                &vendor_options
+                    .iter()
+                    .map(|(value, label)| (value.as_str(), label.as_str()))
+                    .collect::<Vec<_>>(),
+            )
+            .group(t_key!("model-openai-config", "groups.connection"))
+            .order(0)
+            .default(DEFAULT_VENDOR_ID)
+            .build(),
+            SchemaBuilder::text(
+                "provider_label",
+                t_key!("model-openai-config", "fields.provider_label.label"),
+                t_key!("model-openai-config", "fields.provider_label.desc"),
+            )
+            .note(t_key!("model-openai-config", "fields.provider_label.note"))
+            .group(t_key!("model-openai-config", "groups.connection"))
+            .order(1)
+            .default("")
+            .visible_when("provider", CUSTOM_VENDOR_ID)
+            .build(),
             SchemaBuilder::text(
                 "base_url",
                 t_key!("model-openai-config", "fields.base_url.label"),
@@ -300,8 +345,9 @@ impl Configurable for ModelOpenAiConfigComponent {
             )
             .note(t_key!("model-openai-config", "fields.base_url.note"))
             .group(t_key!("model-openai-config", "groups.connection"))
-            .order(0)
+            .order(2)
             .default("https://api.openai.com/v1")
+            .visible_when("provider", CUSTOM_VENDOR_ID)
             .build(),
             SchemaBuilder::text(
                 "api_key",
@@ -310,7 +356,7 @@ impl Configurable for ModelOpenAiConfigComponent {
             )
             .note(t_key!("model-openai-config", "fields.api_key.note"))
             .group(t_key!("model-openai-config", "groups.connection"))
-            .order(1)
+            .order(3)
             .default("")
             .sensitive(true)
             .effect_action(EffectActionBinding {
@@ -327,7 +373,7 @@ impl Configurable for ModelOpenAiConfigComponent {
             )
             .note(t_key!("model-openai-config", "fields.models.note"))
             .group(t_key!("model-openai-config", "groups.models"))
-            .order(2)
+            .order(4)
             .object_items(model_entry_schema())
             .master_detail_ui()
             .default(serde_json::json!([]))
@@ -350,9 +396,41 @@ impl Configurable for ModelOpenAiConfigComponent {
 
     async fn apply_settings(&self, settings: Value) -> Result<(), ConfigError> {
         // 解析失败返回错误拒绝保存：静默回退默认会清空已保存的模型清单与 api_key。
-        let parsed: ModelOpenAiSettings = serde_json::from_value(settings)
+        let mut parsed: ModelOpenAiSettings = serde_json::from_value(settings)
             .map_err(|e| ConfigError::ValidationFailed(format!("模型 OpenAI 配置解析失败: {e}")))?;
+        // 入口归一化：预设地址以内置表为准，旧配置迁到自定义 + 原 openai 前缀。
+        parsed.normalize();
         *self.settings.write() = parsed;
+        Ok(())
+    }
+
+    /// 校验自定义服务商标识：它直接作为 model_id 前缀，不能含 `/` 或空白。
+    async fn validate_settings(&self, settings: &Value) -> Result<(), ConfigError> {
+        self.settings_contribution()?
+            .validate_values(settings)
+            .map_err(ConfigError::ValidationFailed)?;
+        let provider = settings
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if provider == CUSTOM_VENDOR_ID {
+            let label = settings
+                .get("provider_label")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if !label.is_empty() && (label.contains('/') || label.chars().any(char::is_whitespace))
+            {
+                return Err(ConfigError::ValidationFailed(
+                    "自定义服务商标识不能包含 / 或空白字符".to_string(),
+                ));
+            }
+            if label == OLLAMA_PROVIDER_ID {
+                return Err(ConfigError::ValidationFailed(format!(
+                    "{OLLAMA_PROVIDER_ID} 是 Ollama 提供方的保留标识，请换一个服务商标识"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -388,7 +466,7 @@ impl Configurable for ModelOpenAiConfigComponent {
                 // 只读取连接配置，释放同步锁后再执行网络请求。
                 let (base_url, api_key) = {
                     let settings = self.settings.read();
-                    (settings.base_url.clone(), settings.api_key.clone())
+                    (settings.api_base_url(), settings.api_key.clone())
                 };
                 let models = self
                     .request_remote_models(&base_url, &api_key)

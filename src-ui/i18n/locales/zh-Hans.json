@@ -903,11 +903,24 @@
         "connection": "连接",
         "models": "模型"
       },
+      "providers": {
+        "custom": "自定义"
+      },
       "fields": {
+        "provider": {
+          "label": "服务商",
+          "desc": "预设厂商会自动使用其官方 API 地址；自定义可接入任意 OpenAI 兼容服务",
+          "note": "服务商标识会作为模型 id 的前缀（如 deepseek/模型名），决定模型来源的显示"
+        },
+        "provider_label": {
+          "label": "服务商标识",
+          "desc": "自填的提供方名称，作为模型 id 前缀，如 my-gateway",
+          "note": "不能包含 / 或空白字符，也不能是 ollama（Ollama 提供方保留）；留空时使用 custom"
+        },
         "base_url": {
           "label": "API 地址",
-          "desc": "OpenAI 兼容端点，如 https://api.deepseek.com/v1",
-          "note": "要写到版本段；写错不会在保存时报错，只在拉取模型或对话时失败"
+          "desc": "自定义服务的 OpenAI 兼容端点，如 https://api.deepseek.com/v1",
+          "note": "选择预设厂商时此项不生效，地址由服务商预设决定；自定义时要写到版本段"
         },
         "api_key": {
           "label": "API Key",

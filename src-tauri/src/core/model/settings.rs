@@ -242,12 +242,109 @@ fn default_embedding_capabilities() -> Vec<EmbeddingCapability> {
     vec![EmbeddingCapability::OutputDimensions]
 }
 
+/// 默认（也是旧版配置沿用的）提供方标识。
+pub const DEFAULT_VENDOR_ID: &str = "openai";
+
+/// 内置 OpenAI 兼容服务预设（提供方标识 + 展示名 + 默认 API 地址）。
+///
+/// 提供方标识同时作为 model_id 的 `{provider}/` 前缀与模型来源展示名；
+/// 默认地址只在这里声明一次，配置组件据此渲染选项、归一化配置。
+#[derive(Debug, Clone, Copy)]
+pub struct OpenAiVendor {
+    /// 提供方标识（小写，作为 model_id 前缀）。
+    pub id: &'static str,
+    /// 展示名（品牌专有名词，各语言共用一个标签）。
+    pub label: &'static str,
+    /// OpenAI 兼容协议的服务根地址（含版本段，无尾斜杠）。
+    pub base_url: &'static str,
+}
+
+/// 预设厂商清单；`custom` 不在此表，由用户自行填写标识与地址。
+pub const OPENAI_COMPATIBLE_VENDORS: &[OpenAiVendor] = &[
+    OpenAiVendor {
+        id: DEFAULT_VENDOR_ID,
+        label: "OpenAI",
+        base_url: "https://api.openai.com/v1",
+    },
+    OpenAiVendor {
+        id: "deepseek",
+        label: "DeepSeek",
+        base_url: "https://api.deepseek.com/v1",
+    },
+    OpenAiVendor {
+        id: "moonshot",
+        label: "Moonshot (Kimi)",
+        base_url: "https://api.moonshot.cn/v1",
+    },
+    OpenAiVendor {
+        id: "zhipu",
+        label: "Zhipu (GLM)",
+        base_url: "https://open.bigmodel.cn/api/paas/v4",
+    },
+    OpenAiVendor {
+        id: "dashscope",
+        label: "DashScope (Qwen)",
+        base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    },
+    OpenAiVendor {
+        id: "siliconflow",
+        label: "SiliconFlow",
+        base_url: "https://api.siliconflow.cn/v1",
+    },
+    OpenAiVendor {
+        id: "openrouter",
+        label: "OpenRouter",
+        base_url: "https://openrouter.ai/api/v1",
+    },
+    OpenAiVendor {
+        id: "groq",
+        label: "Groq",
+        base_url: "https://api.groq.com/openai/v1",
+    },
+    OpenAiVendor {
+        id: "xai",
+        label: "xAI",
+        base_url: "https://api.x.ai/v1",
+    },
+    OpenAiVendor {
+        id: "mistral",
+        label: "Mistral",
+        base_url: "https://api.mistral.ai/v1",
+    },
+];
+
+/// 自定义厂商的保留标识；地址与模型前缀由用户在设置页填写。
+pub const CUSTOM_VENDOR_ID: &str = "custom";
+
+/// 返回预设厂商的默认 API 地址；未知标识返回 None。
+pub fn vendor_base_url(vendor: &str) -> Option<&'static str> {
+    OPENAI_COMPATIBLE_VENDORS
+        .iter()
+        .find(|item| item.id == vendor)
+        .map(|item| item.base_url)
+}
+
+/// 解析实际连接地址：预设厂商取内置地址，其余（自定义）取用户填写的地址。
+pub fn effective_base_url(provider: &str, base_url: &str) -> String {
+    vendor_base_url(provider)
+        .map(str::to_string)
+        .unwrap_or_else(|| base_url.to_string())
+}
+
 /// OpenAI 兼容服务的连接配置。
 ///
 /// 经 model-openai-config 组件持久化，OpenAiCompatibleProvider 消费。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelOpenAiSettings {
-    /// API 基础地址；空值不合法时由 provider 返回错误。
+    /// 服务商：预设标识（见 `OPENAI_COMPATIBLE_VENDORS`）或 `custom`；
+    /// 空串表示旧版配置（字段引入前持久化的数据），由 `normalize` 迁移。
+    #[serde(default)]
+    pub provider: String,
+    /// 自定义服务商标识：作为 model_id 前缀（如 `my-vendor/model`）；
+    /// 仅 `provider == custom` 时参与连接配置，空串在归一化时回退为 `custom`。
+    #[serde(default)]
+    pub provider_label: String,
+    /// API 基础地址；预设厂商会被内置地址覆盖，自定义时使用本值。
     #[serde(default = "default_openai_base_url")]
     pub base_url: String,
     /// API Key；空字符串表示未配置认证信息。
@@ -258,6 +355,47 @@ pub struct ModelOpenAiSettings {
     pub models: Vec<ModelEntryConfig>,
 }
 
+impl ModelOpenAiSettings {
+    /// 把配置收敛为一致的 `(provider, provider_label, base_url)` 三元组。
+    ///
+    /// 入口边界调用：预设厂商的地址以内置表为准；旧配置（无 provider 字段）
+    /// 迁到自定义 + `openai` 前缀，保证升级后既有 model_id 继续可路由。
+    pub fn normalize(&mut self) {
+        self.provider = self.provider.trim().to_string();
+        if self.provider.is_empty() {
+            self.provider = CUSTOM_VENDOR_ID.to_string();
+            if self.provider_label.trim().is_empty() {
+                self.provider_label = DEFAULT_VENDOR_ID.to_string();
+            }
+        }
+        match vendor_base_url(&self.provider) {
+            Some(url) => {
+                self.base_url = url.to_string();
+                self.provider_label.clear();
+            }
+            None => {
+                self.provider_label = self.provider_label.trim().to_string();
+                if self.provider_label.is_empty() {
+                    self.provider_label = CUSTOM_VENDOR_ID.to_string();
+                }
+            }
+        }
+    }
+
+    /// 返回模型 id 的提供方前缀：预设取预设标识，自定义取用户填写的标识。
+    pub fn vendor_id(&self) -> &str {
+        match vendor_base_url(&self.provider) {
+            Some(_) => &self.provider,
+            None => &self.provider_label,
+        }
+    }
+
+    /// 返回实际连接地址：预设取内置地址，自定义取填写值。
+    pub fn api_base_url(&self) -> String {
+        effective_base_url(&self.provider, &self.base_url)
+    }
+}
+
 /// OpenAI 兼容服务的默认 API 地址。
 fn default_openai_base_url() -> String {
     "https://api.openai.com/v1".to_string()
@@ -266,6 +404,8 @@ fn default_openai_base_url() -> String {
 impl Default for ModelOpenAiSettings {
     fn default() -> Self {
         Self {
+            provider: DEFAULT_VENDOR_ID.to_string(),
+            provider_label: String::new(),
             base_url: default_openai_base_url(),
             api_key: String::new(),
             models: Vec::new(),

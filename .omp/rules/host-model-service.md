@@ -19,6 +19,7 @@ scope: "tool:read(src-tauri/src/core/model/**), tool:edit(src-tauri/src/core/mod
 
 - **禁止** 在 `builtin_plugin/` 的消费插件中直接实现模型接入/请求逻辑——统一经 `PluginHandle` 的 model 能力或宿主内部 `ModelManager` 调用
 - 新增模型 provider 类型 → 注册进 `ModelManager::register_builtin_providers` + `handle_config_event`（`MODEL_*_CONFIG_ID` 配置变更时重建对应 provider）
+- provider 表只由 `register_builtin_providers` 写入（第三方插件经 `host/model.*` RPC，不注册 provider）。因此重建时 MUST `providers.clear()` 后重挂内置 provider——**禁止** 新增 `builtin_ids` 之类字段记账再按 id 删除（见 `recompute-over-state`）
 - 配置组件 `apply_settings` 解析失败必须拒绝保存（如 `model_ollama_config.rs`），防止静默清空模型配置
 - provider 的 `cache_namespace()` 用 `provider:base_url`，**禁止** 把全量 models JSON 掺入命名空间——否则无关配置改动会清空整个 embedding 缓存
 

@@ -25,9 +25,6 @@ use zerolaunch_plugin_api::services::model::{
     ModelProvider, ModelSimilarity, ModelStreamChunk, ModelToolCall,
 };
 
-/// 提供方标识：与 model_id 的 `openai/` 前缀一致。
-pub const PROVIDER_ID: &str = "openai";
-
 /// 截取 model_id 的模型名部分（去掉 `provider/` 前缀）。
 fn short_model(model_id: &str) -> &str {
     model_id.split_once('/').map(|(_, m)| m).unwrap_or(model_id)
@@ -134,9 +131,11 @@ fn apply_chat_params(
 }
 
 /// 按配置条目构建 chat 模型的 ModelInfo。
-fn chat_model_info(name: String, capabilities: Vec<ChatCapability>) -> ModelInfo {
+///
+/// 参数：vendor - 配置中的厂商标识（model_id 前缀）；name - 模型名；capabilities - 声明的 chat 能力。
+fn chat_model_info(vendor: &str, name: String, capabilities: Vec<ChatCapability>) -> ModelInfo {
     ModelInfo {
-        model_id: format!("{PROVIDER_ID}/{name}"),
+        model_id: format!("{vendor}/{name}"),
         name: name.clone(),
         kind: ModelKind::Chat {
             context_window: None,
@@ -144,12 +143,15 @@ fn chat_model_info(name: String, capabilities: Vec<ChatCapability>) -> ModelInfo
             supports_stream: true,
             capabilities,
         },
-        provider: PROVIDER_ID.to_string(),
+        provider: vendor.to_string(),
     }
 }
 
 /// 按配置条目构建 embedding 模型的 ModelInfo。
+///
+/// 参数：vendor - 配置中的厂商标识（model_id 前缀）；name - 模型名；其余为条目声明的向量化规格。
 fn embedding_model_info(
+    vendor: &str,
     name: String,
     context_length: Option<u32>,
     dimensions: Option<u32>,
@@ -157,7 +159,7 @@ fn embedding_model_info(
     capabilities: Vec<EmbeddingCapability>,
 ) -> ModelInfo {
     ModelInfo {
-        model_id: format!("{PROVIDER_ID}/{name}"),
+        model_id: format!("{vendor}/{name}"),
         name,
         kind: ModelKind::Embedding {
             context_window: context_length,
@@ -165,7 +167,7 @@ fn embedding_model_info(
             similarity,
             capabilities,
         },
-        provider: PROVIDER_ID.to_string(),
+        provider: vendor.to_string(),
     }
 }
 
@@ -261,7 +263,7 @@ impl OpenAiCompatibleProvider {
     /// 按当前配置构建 OpenAI 兼容客户端。
     fn client(&self) -> Client<OpenAIConfig> {
         let config = OpenAIConfig::default()
-            .with_api_base(&self.settings.base_url)
+            .with_api_base(self.settings.api_base_url())
             .with_api_key(&self.settings.api_key);
         Client::with_config(config)
     }
@@ -273,28 +275,37 @@ const MODEL_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3
 
 #[async_trait]
 impl ModelProvider for OpenAiCompatibleProvider {
+    /// 提供方标识：使用配置中的厂商标识，与 model_id 前缀一致。
     fn provider_id(&self) -> String {
-        PROVIDER_ID.to_string()
+        self.settings.vendor_id().to_string()
     }
     /// 返回 endpoint 与模型配置组成的 embedding 缓存命名空间。
     fn cache_namespace(&self) -> String {
         // 仅含 provider + base_url：请求参数（模型/文本/任务/维度）已参与 compute_key，
         // 全量 models JSON 掺入会让无关配置改动（如 temperature）清空整个 embedding 缓存。
-        format!("{}:{}", PROVIDER_ID, self.settings.base_url)
+        format!(
+            "{}:{}",
+            self.settings.vendor_id(),
+            self.settings.api_base_url()
+        )
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ModelError> {
+        let vendor = self.settings.vendor_id();
         let mut models = Vec::new();
         for entry in &self.settings.models {
             if entry.name().is_empty() {
                 continue;
             }
             match entry {
-                ModelEntryConfig::Chat { name, config } => {
-                    models.push(chat_model_info(name.clone(), config.capabilities.clone()))
-                }
+                ModelEntryConfig::Chat { name, config } => models.push(chat_model_info(
+                    vendor,
+                    name.clone(),
+                    config.capabilities.clone(),
+                )),
                 ModelEntryConfig::Embedding { name, config } => {
                     models.push(embedding_model_info(
+                        vendor,
                         name.clone(),
                         (config.context_length > 0).then_some(config.context_length),
                         None,

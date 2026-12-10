@@ -12,6 +12,7 @@
 // 宿主固定面板（空查询固定入口的宿主内置实现，见文件内文档）。
 mod pinned_panel;
 
+use crate::core::parameter::{Placeholder, TemplateParser};
 use dashmap::DashSet;
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
@@ -23,7 +24,6 @@ use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 use zerolaunch_plugin_api::config::ComponentType;
 use zerolaunch_plugin_api::services::icon_request::IconRequest;
-use zerolaunch_plugin_api::services::parameter::template_parser::{Placeholder, TemplateParser};
 use zerolaunch_plugin_api::services::ParameterSnapshot;
 use zerolaunch_plugin_api::{
     keyword_trigger_match, CachedCandidateData, CandidateId, ExecutionContext, ExecutionError,
@@ -2469,6 +2469,7 @@ mod tests {
     use super::*;
     use crate::core::config::setting_builders::SchemaBuilder;
     use crate::core::storage::HostStorage;
+    use crate::core::timer::TokioTimerManager;
     use async_trait::async_trait;
     use tempfile::tempdir;
     use zerolaunch_plugin_api::config::{
@@ -2482,7 +2483,6 @@ mod tests {
     use zerolaunch_plugin_api::services::resource::AppResourceService;
     use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
     use zerolaunch_plugin_api::services::theme::{Theme, ThemeProvider};
-    use zerolaunch_plugin_api::services::timer::TokioTimerManager;
     use zerolaunch_plugin_api::{ActionExecutor, ResultAction, TargetType};
     use zerolaunch_plugin_api::{
         HostApiError, PluginError, PluginHandle, PluginKind, PluginMetadata, PluginMode,

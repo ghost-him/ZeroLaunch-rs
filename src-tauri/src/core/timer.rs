@@ -1,6 +1,5 @@
-use crate::host::error::HostApiError;
-use crate::services::timer::timer_manager::TimerManager;
-use crate::services::timer::types::{TimerCallback, TimerId, TimerMode};
+//! 宿主定时器实现：基于 tokio 的一次性/重复调度与取消。
+
 use async_trait::async_trait;
 use dashmap::DashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,6 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::MissedTickBehavior;
+use zerolaunch_plugin_api::host::HostApiError;
+use zerolaunch_plugin_api::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode};
 
 /// 定时器条目，用于通过条件变量机制取消定时器。
 struct TimerEntry {

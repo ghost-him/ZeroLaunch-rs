@@ -7,11 +7,11 @@
 
 use std::time::Instant;
 
+use crate::core::parameter::TemplateParser;
 use tracing::{info, warn};
 use zerolaunch_plugin_api::common::ImageUtils;
 use zerolaunch_plugin_api::host::{CacheLevel, PluginHost};
 use zerolaunch_plugin_api::services::icon_request::IconRequest;
-use zerolaunch_plugin_api::services::parameter::template_parser::TemplateParser;
 use zerolaunch_plugin_api::{
     CandidateId, ExecutionContext, ExecutionTarget, QueryResponse, QueryRevisionGate,
 };

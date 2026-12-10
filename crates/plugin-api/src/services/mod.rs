@@ -40,5 +40,5 @@ pub use resource::*;
 pub use shell::*;
 pub use storage::*;
 pub use theme::{Theme, ThemeProvider};
-pub use timer::{TimerCallback, TimerId, TimerManager, TimerMode, TokioTimerManager};
+pub use timer::{TimerCallback, TimerId, TimerManager, TimerMode};
 pub use window::*;

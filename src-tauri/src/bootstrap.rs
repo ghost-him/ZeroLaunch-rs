@@ -10,6 +10,8 @@ use crate::builtin_plugin::config::hotkey_config::{settings_to_hotkey_config, Ho
 use crate::builtin_plugin::config::window_behavior_config::{
     WindowBehaviorSettings, WINDOW_BEHAVIOR_CONFIG_ID,
 };
+use crate::core::parameter::DefaultParameterResolver;
+use crate::core::timer::TokioTimerManager;
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -19,9 +21,7 @@ use tracing::{debug, info, warn};
 use zerolaunch_platform_windows::{exe_dir, windows_platform_services};
 use zerolaunch_plugin_api::host::PluginSdkConfig;
 use zerolaunch_plugin_api::services::hotkey::types::HotkeyEventFilter;
-use zerolaunch_plugin_api::services::parameter::DefaultParameterResolver;
 use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
-use zerolaunch_plugin_api::services::timer::TokioTimerManager;
 use zerolaunch_plugin_api::services::AppResourceService;
 use zerolaunch_plugin_api::PluginContext;
 

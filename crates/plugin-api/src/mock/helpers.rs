@@ -18,7 +18,6 @@ use crate::platform::{PlatformCapabilities, PlatformServices};
 use crate::services::app::AppInfo;
 use crate::services::focus_monitor::FocusCallback;
 use crate::services::hotkey::types::{HotkeyCallback, HotkeyEventFilter};
-use crate::services::icon::icon_cache::IconCacheService;
 use crate::services::installation_monitor::types::InstallationCallback;
 use crate::services::model::{
     ModelChatRequest, ModelChatResponse, ModelEmbeddingRequest, ModelEmbeddingResponse, ModelError,
@@ -31,7 +30,7 @@ use crate::services::resource::AppResourceService;
 use crate::services::shell::CommandRunMode;
 use crate::services::storage::storage_service::StorageService;
 use crate::services::theme::Theme;
-use crate::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode, TokioTimerManager};
+use crate::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode};
 use crate::services::IconRequest;
 
 /// 构造全桩 PlatformServices（平台端口）：能力集为空，平台服务均为 Stub 实现。
@@ -66,12 +65,11 @@ pub fn mock_platform_services() -> PlatformServices {
 pub struct MockPluginHost {
     /// 平台面实现集合（全桩，能力集为空）。
     platform: PlatformServices,
-    /// 真实图标缓存（跳过 init，避免测试触碰文件系统）
-    icon_cache: IconCacheService,
+
     /// 存储服务（RwLock 提供内部可变性：测试可在运行期替换后端实现）。
     storage: Arc<RwLock<Arc<dyn StorageService>>>,
     /// 定时器管理器（tokio 实现，测试内真实调度）。
-    timer: TokioTimerManager,
+    timer: MockTimerManager,
     /// 参数解析器（桩，返回空串与 0 计数）。
     parameter_resolver: StubParameterResolver,
     /// 应用资源服务（桩，图标/资源查询返回 None）。
@@ -88,9 +86,8 @@ impl MockPluginHost {
         let storage: Arc<dyn StorageService> = Arc::new(StubStorageService);
         Self {
             platform: mock_platform_services(),
-            icon_cache: IconCacheService::new("mock_cache".to_string()),
             storage: Arc::new(RwLock::new(storage)),
-            timer: TokioTimerManager::new(),
+            timer: MockTimerManager::new(),
             parameter_resolver: StubParameterResolver,
             app_resource: AppResourceService::new("mock_icons".to_string()),
             model_service: Arc::new(StubModelService),
@@ -110,19 +107,19 @@ impl PluginHost for MockPluginHost {
     async fn get_icon(
         &self,
         request: &IconRequest,
-        level: CacheLevel,
+        _level: CacheLevel,
     ) -> Result<Vec<u8>, HostApiError> {
         self.platform
             .icon_extractor
-            .get_icon(&self.icon_cache, request, level)
+            .extract_and_process(request)
             .await
     }
 
-    async fn get_icon_or_default(&self, request: &IconRequest, level: CacheLevel) -> Vec<u8> {
+    async fn get_icon_or_default(&self, request: &IconRequest, _level: CacheLevel) -> Vec<u8> {
         match self
             .platform
             .icon_extractor
-            .get_icon(&self.icon_cache, request, level)
+            .extract_and_process(request)
             .await
         {
             Ok(data) if !data.is_empty() => data,
@@ -138,11 +135,11 @@ impl PluginHost for MockPluginHost {
     async fn get_icon_and_update_cache(
         &self,
         request: &IconRequest,
-        level: CacheLevel,
+        _level: CacheLevel,
     ) -> Result<Vec<u8>, HostApiError> {
         self.platform
             .icon_extractor
-            .get_icon_and_update_cache(&self.icon_cache, request, level)
+            .extract_and_process(request)
             .await
     }
 

@@ -5,7 +5,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use async_trait::async_trait;
+use dashmap::DashMap;
 use parking_lot::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
+use tokio::time::MissedTickBehavior;
 
 use crate::host::error::HostApiError;
 use crate::host::open_target::OpenTarget;
@@ -28,6 +34,7 @@ use crate::services::shell::resource_loader::ResourceLoader;
 use crate::services::shell::{CommandRunMode, ShellExecutor};
 use crate::services::storage::storage_error::StorageError;
 use crate::services::storage::storage_service::StorageService;
+use crate::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode};
 use crate::services::window::window_positioner::{
     PositionRequest, WindowPosition, WindowPositioner,
 };
@@ -387,5 +394,89 @@ impl StorageService for StubStorageService {
     }
     async fn list(&self, _prefix: &str) -> Result<Vec<String>, StorageError> {
         Ok(vec![])
+    }
+}
+
+// ===== 定时器管理器 =====
+
+/// 基于 tokio 的桩定时器管理器：mock 内真实调度，不触达宿主实现。
+pub struct MockTimerManager {
+    /// 自增 ID 生成器
+    next_id: AtomicU64,
+    /// 活跃定时器集合
+    timers: Arc<DashMap<TimerId, Arc<Notify>>>,
+}
+
+impl MockTimerManager {
+    /// 创建桩定时器管理器。
+    pub fn new() -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            timers: Arc::new(DashMap::new()),
+        }
+    }
+}
+
+impl Default for MockTimerManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl TimerManager for MockTimerManager {
+    async fn set_timer(
+        &self,
+        delay: Duration,
+        mode: TimerMode,
+        callback: TimerCallback,
+    ) -> Result<TimerId, HostApiError> {
+        let id = TimerId::new(self.next_id.fetch_add(1, Ordering::SeqCst));
+        let notify = Arc::new(Notify::new());
+        self.timers.insert(id, notify.clone());
+
+        let timers = self.timers.clone();
+        tokio::spawn(async move {
+            match mode {
+                TimerMode::OneShot => {
+                    tokio::select! {
+                        _ = tokio::time::sleep(delay) => {
+                            callback(id);
+                            timers.remove(&id);
+                        }
+                        _ = notify.notified() => {}
+                    }
+                }
+                TimerMode::Interval => {
+                    let mut interval = tokio::time::interval(delay);
+                    interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                    interval.tick().await;
+                    loop {
+                        tokio::select! {
+                            _ = interval.tick() => callback(id),
+                            _ = notify.notified() => break,
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(id)
+    }
+
+    async fn cancel_timer(&self, id: TimerId) -> Result<(), HostApiError> {
+        if let Some((_, notify)) = self.timers.remove(&id) {
+            notify.notify_one();
+        }
+        Ok(())
+    }
+
+    async fn cancel_all(&self) -> Result<(), HostApiError> {
+        let entries: Vec<Arc<Notify>> = self.timers.iter().map(|e| e.value().clone()).collect();
+        self.timers.clear();
+        for notify in entries {
+            notify.notify_one();
+        }
+        Ok(())
     }
 }

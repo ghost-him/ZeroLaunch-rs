@@ -7,7 +7,9 @@ use zerolaunch_plugin_api::services::focus_monitor::FocusCallback;
 use zerolaunch_plugin_api::services::hotkey::types::{
     Hotkey, HotkeyCallback, HotkeyConfig, HotkeyEventFilter,
 };
-use zerolaunch_plugin_api::services::icon::icon_cache::IconCacheService;
+mod icon_cache;
+
+use icon_cache::IconCacheService;
 use zerolaunch_plugin_api::services::installation_monitor::types::InstallationCallback;
 use zerolaunch_plugin_api::services::model::{
     ModelChatRequest, ModelChatResponse, ModelEmbeddingRequest, ModelEmbeddingResponse, ModelError,
@@ -393,18 +395,23 @@ impl PluginHost for HostApi {
         request: &IconRequest,
         level: CacheLevel,
     ) -> Result<Vec<u8>, HostApiError> {
-        self.platform
-            .icon_extractor
-            .get_icon(&self.icon_cache, request, level)
-            .await
+        icon_cache::get_icon(
+            self.platform.icon_extractor.as_ref(),
+            &self.icon_cache,
+            request,
+            level,
+        )
+        .await
     }
 
     async fn get_icon_or_default(&self, request: &IconRequest, level: CacheLevel) -> Vec<u8> {
-        match self
-            .platform
-            .icon_extractor
-            .get_icon(&self.icon_cache, request, level)
-            .await
+        match icon_cache::get_icon(
+            self.platform.icon_extractor.as_ref(),
+            &self.icon_cache,
+            request,
+            level,
+        )
+        .await
         {
             Ok(data) if !data.is_empty() => data,
             _ => {
@@ -422,10 +429,13 @@ impl PluginHost for HostApi {
         request: &IconRequest,
         level: CacheLevel,
     ) -> Result<Vec<u8>, HostApiError> {
-        self.platform
-            .icon_extractor
-            .get_icon_and_update_cache(&self.icon_cache, request, level)
-            .await
+        icon_cache::get_icon_and_update_cache(
+            self.platform.icon_extractor.as_ref(),
+            &self.icon_cache,
+            request,
+            level,
+        )
+        .await
     }
 
     async fn override_icon_cache(
@@ -433,22 +443,13 @@ impl PluginHost for HostApi {
         original_request: &IconRequest,
         custom_icon_path: &str,
     ) -> Result<(), HostApiError> {
-        // 缓存键后缀与提取/查询链路一致（.webp）
-        let hash_key = original_request.get_hash_string() + ".webp";
-
-        // 从自定义文件提取并处理图标
-        let custom_request = IconRequest::Path(custom_icon_path.to_string());
-        let data = self
-            .platform
-            .icon_extractor
-            .extract_and_process(&custom_request)
-            .await?;
-
-        // 覆盖写入 L1 + L2 缓存
-        self.icon_cache.set_l1(&hash_key, data.clone());
-        self.icon_cache.set_l2(&hash_key, data).await;
-
-        Ok(())
+        icon_cache::override_icon_cache(
+            self.platform.icon_extractor.as_ref(),
+            &self.icon_cache,
+            original_request,
+            custom_icon_path,
+        )
+        .await
     }
 
     // ===== Shell 服务 =====

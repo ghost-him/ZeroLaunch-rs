@@ -311,6 +311,7 @@ pub fn collect_all_builtin_entries(ctx: &InventoryContext) -> CollectedBuiltins 
 mod tests {
     use super::*;
     use crate::core::config::ConfigManager;
+    use crate::core::timer::TokioTimerManager;
     use crate::plugin_framework::{PluginRegistry, SessionDispatcher};
     use zerolaunch_plugin_api::config::Configurable;
     use zerolaunch_plugin_api::mock::helpers::mock_platform_services;
@@ -318,7 +319,6 @@ mod tests {
     use zerolaunch_plugin_api::services::resource::AppResourceService;
     use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
     use zerolaunch_plugin_api::services::theme::{Theme, ThemeProvider};
-    use zerolaunch_plugin_api::services::timer::TokioTimerManager;
     use zerolaunch_plugin_api::HostApiError;
 
     /// 测试主题提供器，固定返回浅色主题。

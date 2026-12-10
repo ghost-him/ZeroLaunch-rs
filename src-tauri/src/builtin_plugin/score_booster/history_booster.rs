@@ -1,5 +1,4 @@
 use crate::core::config::setting_builders::SchemaBuilder;
-use crate::utils::{days_between, generate_current_date, get_current_time};
 use async_trait::async_trait;
 use dashmap::DashMap;
 use parking_lot::RwLock;
@@ -13,20 +12,35 @@ use zerolaunch_plugin_api::{
     CachedCandidateData, CandidateId, ScoreBooster, ScoreDetail, ScoreDetailKind, ScoredCandidate,
 };
 
+/// 近期习惯保留的事件窗口数（由新到旧）。
+const RECENT_HABIT_WINDOWS: usize = 7;
+
+/// 每个事件窗口容纳的启动次数；窗口按全局启动事件推进，不按自然日。
+const RECENT_HABIT_WINDOW_EVENTS: u64 = 20;
+
 /// 历史记录增强器的强类型配置结构。
+///
+/// 反序列化自配置文件中 "history-booster" 组件的 settings 段。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryBoosterSettings {
+    /// 历史总启动次数的权重；越大影响越强，0 表示关闭。
     #[serde(rename = "history_weight", default = "default_history_weight")]
     pub history_weight: f64,
+    /// 近期启动习惯的权重；越大影响越强，0 表示关闭。
     #[serde(
         rename = "recent_habit_weight",
         default = "default_recent_habit_weight"
     )]
     pub recent_habit_weight: f64,
+    /// 短期热度的权重；越大影响越强，0 表示关闭。
     #[serde(rename = "temporal_weight", default = "default_temporal_weight")]
     pub temporal_weight: f64,
-    #[serde(rename = "temporal_decay", default = "default_temporal_decay")]
-    pub temporal_decay: f64,
+    /// 短期热度的事件衰减常数（启动次数）；越大衰减越慢。
+    #[serde(
+        rename = "temporal_event_decay",
+        default = "default_temporal_event_decay"
+    )]
+    pub temporal_event_decay: f64,
 }
 
 impl Default for HistoryBoosterSettings {
@@ -35,7 +49,7 @@ impl Default for HistoryBoosterSettings {
             history_weight: default_history_weight(),
             recent_habit_weight: default_recent_habit_weight(),
             temporal_weight: default_temporal_weight(),
-            temporal_decay: default_temporal_decay(),
+            temporal_event_decay: default_temporal_event_decay(),
         }
     }
 }
@@ -49,8 +63,8 @@ fn default_recent_habit_weight() -> f64 {
 fn default_temporal_weight() -> f64 {
     0.5
 }
-fn default_temporal_decay() -> f64 {
-    10800.0
+fn default_temporal_event_decay() -> f64 {
+    5.0
 }
 
 /// 历史记录增强器的持久化运行态快照。
@@ -59,74 +73,85 @@ fn default_temporal_decay() -> f64 {
 /// 经 ConfigManager 写入独立的运行态文件（与用户配置分离）。仅限本文件内使用。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct HistoryBoosterState {
-    /// 最近 7 天启动次数桶，由新到旧排列
-    #[serde(rename = "launch_time", default)]
-    launch_time: Vec<LaunchBucketState>,
+    /// 近期习惯的事件窗口，由新到旧；每项为该窗口内各目标的启动次数
+    #[serde(rename = "recent_windows", default)]
+    recent_windows: Vec<HashMap<String, u64>>,
     /// 历史总启动次数：目标标识 → 累计启动次数
     #[serde(rename = "history_launch_time", default)]
     history_launch_time: HashMap<String, u64>,
-    /// 最近一次启动时间：目标标识 → unix 秒时间戳
-    #[serde(rename = "latest_launch_time", default)]
-    latest_launch_time: HashMap<String, i64>,
+    /// 最近一次启动所在的事件序号：目标标识 → 全局启动序号
+    #[serde(rename = "latest_launch_seq", default)]
+    latest_launch_seq: HashMap<String, u64>,
+    /// 全局启动事件序号，用于跨重启保持衰减距离连续
+    #[serde(rename = "seq", default = "default_launch_seq")]
+    seq: u64,
 }
 
-/// 单个日期桶的运行态快照（该日各目标的启动次数）。
-/// 仅限本文件内使用，作为 `HistoryBoosterState::launch_time` 的元素。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct LaunchBucketState {
-    /// 桶所属日期（`%Y-%m-%d`，本地时区）
-    #[serde(rename = "date", default)]
-    date: String,
-    /// 该日各目标的启动次数：目标标识 → 次数
-    #[serde(rename = "counts", default)]
-    counts: HashMap<String, u64>,
+/// 运行态序号缺失时的默认值：0，表示尚未记录任何启动事件。
+fn default_launch_seq() -> u64 {
+    0
 }
 
 /// 历史记录增强器内部实现
+///
+/// 仅限本文件内使用，由 `HistoryBooster` 持有。
 #[derive(Debug)]
 struct HistoryBoosterInner {
-    /// 最近 7 天的启动次数桶：由新到旧，每桶携带所属日期
-    launch_time: VecDeque<(String, DashMap<String, u64>)>,
+    /// 近期习惯的事件窗口：由新到旧，每窗口累计 `RECENT_HABIT_WINDOW_EVENTS` 次启动
+    recent_windows: VecDeque<DashMap<String, u64>>,
     /// 历史总启动次数
     history_launch_time: DashMap<String, u64>,
-    /// 最近一次启动时间（时间戳）
-    latest_launch_time: DashMap<String, i64>,
+    /// 最近一次启动所在的事件序号（衰减时钟读数）
+    latest_launch_seq: DashMap<String, u64>,
+    /// 全局启动事件序号：每次记录启动自增，作为衰减时钟
+    seq: u64,
 }
 
 impl HistoryBoosterInner {
     fn new() -> Self {
-        let mut launch_time = VecDeque::new();
-        launch_time.push_front((generate_current_date(), DashMap::new()));
+        let mut recent_windows = VecDeque::new();
+        recent_windows.push_front(DashMap::new());
         HistoryBoosterInner {
-            launch_time,
+            recent_windows,
             history_launch_time: DashMap::new(),
-            latest_launch_time: DashMap::new(),
+            latest_launch_seq: DashMap::new(),
+            seq: 0,
         }
     }
 
-    /// 记录程序启动，更新所有统计数据
+    /// 记录一次程序启动：推进全局事件序号，更新总次数、最近启动序号与当前事件窗口。
     fn record_launch(&mut self, method_text: &str) {
-        // 确保日期信息已更新
-        self.update_launch_info();
-
         let method_key = method_text.to_string();
-        let current_time = get_current_time();
 
-        // 更新今日启动次数（front 桶恒为今天，见 update_launch_info）
-        self.launch_time[0]
-            .1
-            .entry(method_key.clone())
-            .and_modify(|count| *count += 1)
-            .or_insert(1);
-
-        // 更新历史总启动次数
         self.history_launch_time
             .entry(method_key.clone())
             .and_modify(|count| *count += 1)
             .or_insert(1);
 
-        // 更新最近启动时间
-        self.latest_launch_time.insert(method_key, current_time);
+        self.seq += 1;
+        self.latest_launch_seq.insert(method_key.clone(), self.seq);
+
+        // 当前窗口已满时先滚动到新窗口，再记录本次启动：
+        // 这样窗口末尾的启动仍按最新权重计，直到再发生一整窗事件才降权。
+        let front_full = self
+            .recent_windows
+            .front()
+            .map(|window| window.iter().map(|entry| *entry.value()).sum::<u64>())
+            .unwrap_or(0)
+            >= RECENT_HABIT_WINDOW_EVENTS;
+        if front_full {
+            self.recent_windows.push_front(DashMap::new());
+            while self.recent_windows.len() > RECENT_HABIT_WINDOWS {
+                self.recent_windows.pop_back();
+            }
+        }
+
+        self.recent_windows
+            .front_mut()
+            .expect("近期习惯至少保留一个事件窗口")
+            .entry(method_key)
+            .and_modify(|count| *count += 1)
+            .or_insert(1);
     }
 
     /// 计算历史总分（基于所有历史启动次数，对数缩放）
@@ -138,74 +163,41 @@ impl HistoryBoosterInner {
         }
     }
 
-    /// 计算近期习惯分数（基于最近7天的启动次数，带衰减）
+    /// 计算近期习惯分数（按事件窗口位置衰减，权重 1/1.3^窗口序号）
     fn calculate_recent_habit_score(&self, method_text: &str) -> f64 {
         let mut result: f64 = 0.0;
         let mut k: f64 = 1.0;
-        self.launch_time.iter().for_each(|(_, day)| {
-            if let Some(time) = day.get(method_text) {
-                result += (*time as f64) * k;
+        self.recent_windows.iter().for_each(|window| {
+            if let Some(count) = window.get(method_text) {
+                result += (*count as f64) * k;
             }
             k /= 1.3
         });
         result
     }
 
-    /// 计算近期热度分数
-    fn calculate_temporal_score(&self, method_text: &str, temporal_decay: i64) -> f64 {
-        if let Some(last_launch_time) = self.latest_launch_time.get(method_text) {
-            let current_time = get_current_time();
-            let time_diff = current_time - *last_launch_time;
+    /// 计算短期热度分数（按距上次启动的全局事件距离衰减）
+    fn calculate_temporal_score(&self, method_text: &str, event_decay: f64) -> f64 {
+        if let Some(last_seq) = self.latest_launch_seq.get(method_text) {
+            let distance = self.seq.saturating_sub(*last_seq);
             let k = 6.0;
-            k / (1.0 + (time_diff as f64) / (temporal_decay as f64 + 1.0))
+            k / (1.0 + (distance as f64) / event_decay)
         } else {
             0.0
-        }
-    }
-
-    /// 将 7 天桶对齐到今天：按实际天数补齐中间空桶，跨度 ≥7 天时旧桶全部作废。
-    /// 调用方：记录启动前、恢复运行态后。
-    fn update_launch_info(&mut self) {
-        let today = generate_current_date();
-        if self.launch_time.front().map(|(date, _)| date.as_str()) == Some(today.as_str()) {
-            return;
-        }
-
-        match self
-            .launch_time
-            .front()
-            .and_then(|(date, _)| days_between(date, &today))
-        {
-            // 与今天相差 1..7 天：逐日补齐空桶
-            Some(days) if days < 7 => {
-                for _ in 0..days {
-                    self.launch_time.push_front((today.clone(), DashMap::new()));
-                }
-            }
-            // 跨度 ≥7 天 / 日期无法解析 / 时钟回拨：旧桶全部过期，以今天重建
-            _ => {
-                self.launch_time.clear();
-                self.launch_time.push_front((today, DashMap::new()));
-            }
-        }
-
-        while self.launch_time.len() > 7 {
-            self.launch_time.pop_back();
         }
     }
 
     /// 导出运行态快照（供 ConfigManager 写入运行态文件）
     fn snapshot(&self) -> HistoryBoosterState {
         HistoryBoosterState {
-            launch_time: self
-                .launch_time
+            recent_windows: self
+                .recent_windows
                 .iter()
-                .map(|(date, counts)| LaunchBucketState {
-                    date: date.clone(),
-                    counts: counts
+                .map(|window| {
+                    window
                         .iter()
                         .map(|e| (e.key().clone(), *e.value()))
-                        .collect(),
+                        .collect()
                 })
                 .collect(),
             history_launch_time: self
@@ -213,25 +205,33 @@ impl HistoryBoosterInner {
                 .iter()
                 .map(|e| (e.key().clone(), *e.value()))
                 .collect(),
-            latest_launch_time: self
-                .latest_launch_time
+            latest_launch_seq: self
+                .latest_launch_seq
                 .iter()
                 .map(|e| (e.key().clone(), *e.value()))
                 .collect(),
+            seq: self.seq,
         }
     }
 
-    /// 从运行态快照重建内部状态（日期桶对齐由调用方随后执行）
+    /// 从运行态快照重建内部状态（窗口顺序由新到旧，最少保留一个）
     fn restore(state: HistoryBoosterState) -> Self {
-        let launch_time = state
-            .launch_time
+        let mut recent_windows: VecDeque<DashMap<String, u64>> = state
+            .recent_windows
             .into_iter()
-            .map(|bucket| (bucket.date, bucket.counts.into_iter().collect()))
+            .map(|window| window.into_iter().collect())
             .collect();
+        if recent_windows.is_empty() {
+            recent_windows.push_front(DashMap::new());
+        }
+        while recent_windows.len() > RECENT_HABIT_WINDOWS {
+            recent_windows.pop_back();
+        }
         HistoryBoosterInner {
-            launch_time,
+            recent_windows,
             history_launch_time: state.history_launch_time.into_iter().collect(),
-            latest_launch_time: state.latest_launch_time.into_iter().collect(),
+            latest_launch_seq: state.latest_launch_seq.into_iter().collect(),
+            seq: state.seq,
         }
     }
 }
@@ -314,16 +314,16 @@ impl Configurable for HistoryBooster {
             .step(0.1)
             .build(),
             SchemaBuilder::number(
-                "temporal_decay",
-                t_key!("history-booster", "fields.temporal_decay.label"),
-                t_key!("history-booster", "fields.temporal_decay.desc"),
+                "temporal_event_decay",
+                t_key!("history-booster", "fields.temporal_event_decay.label"),
+                t_key!("history-booster", "fields.temporal_event_decay.desc"),
             )
             .group(t_key!("history-booster", "groups.decay"))
             .order(3)
-            .default(10800.0)
-            .min(60.0)
-            .max(86400.0)
-            .step(60.0)
+            .default(5.0)
+            .min(1.0)
+            .max(100000.0)
+            .step(1.0)
             .build(),
         ]
     }
@@ -338,20 +338,16 @@ impl Configurable for HistoryBooster {
         Ok(())
     }
 
-    /// 导出启动历史运行态（启动次数桶、总次数、最近启动时间）
+    /// 导出启动历史运行态（事件窗口、总次数、最近启动序号）
     fn runtime_state(&self) -> Option<serde_json::Value> {
         serde_json::to_value(self.inner.read().snapshot()).ok()
     }
 
-    /// 恢复启动历史运行态，并按当前日期对齐 7 天桶。
+    /// 恢复启动历史运行态；窗口顺序与事件序号原样恢复。
     /// 运行态文件损坏时告警并从空历史开始（不影响配置项）。
     fn restore_runtime_state(&self, state: serde_json::Value) {
         match serde_json::from_value::<HistoryBoosterState>(state) {
-            Ok(snapshot) => {
-                let mut inner = self.inner.write();
-                *inner = HistoryBoosterInner::restore(snapshot);
-                inner.update_launch_info();
-            }
+            Ok(snapshot) => *self.inner.write() = HistoryBoosterInner::restore(snapshot),
             Err(e) => warn!("[HistoryBooster] 运行态恢复失败，使用空历史: {}", e),
         }
     }
@@ -391,7 +387,7 @@ impl ScoreBooster for HistoryBooster {
             let history_score = inner.calculate_history_score(method_text);
             let recent_habit_score = inner.calculate_recent_habit_score(method_text);
             let temporal_score =
-                inner.calculate_temporal_score(method_text, settings.temporal_decay as i64);
+                inner.calculate_temporal_score(method_text, settings.temporal_event_decay);
 
             // 动态权重总和
             let dynamic_score = settings.history_weight * history_score
@@ -453,5 +449,101 @@ pub(crate) fn build_history_booster() -> (Arc<dyn Configurable>, Arc<dyn ScoreBo
         component_id: "history-booster",
         priority: 0,
         factory: build_history_booster,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试用目标标识（历史记录按 payload 分桶）。
+    const APP_A: &str = "app-a.exe";
+    /// 测试用对照目标标识。
+    const APP_B: &str = "app-b.exe";
+
+    /// 热度只随启动事件距离衰减：距离等于衰减常数时精确减半。
+    #[test]
+    fn temporal_score_decays_by_launch_events() {
+        let mut inner = HistoryBoosterInner::new();
+        inner.record_launch(APP_A);
+        assert_eq!(inner.calculate_temporal_score(APP_A, 5.0), 6.0);
+
+        for _ in 0..5 {
+            inner.record_launch(APP_B);
+        }
+        let half = inner.calculate_temporal_score(APP_A, 5.0);
+        assert!((half - 3.0).abs() < 1e-12, "距离=衰减常数时应减半: {half}");
+
+        for _ in 0..5 {
+            inner.record_launch(APP_B);
+        }
+        let third = inner.calculate_temporal_score(APP_A, 5.0);
+        assert!(
+            (third - 2.0).abs() < 1e-12,
+            "距离=2×衰减常数时应为 1/3: {third}"
+        );
+    }
+
+    /// 近期习惯按 20 次启动一窗滚动：窗口满后下一次启动才降权，7 窗后淘汰。
+    #[test]
+    fn recent_habit_rolls_on_launch_count() {
+        let mut inner = HistoryBoosterInner::new();
+        for _ in 0..RECENT_HABIT_WINDOW_EVENTS {
+            inner.record_launch(APP_A);
+        }
+        // 当前窗口恰好满 20 次，仍按最新权重计
+        assert!((inner.calculate_recent_habit_score(APP_A) - 20.0).abs() < 1e-12);
+
+        // 下一次启动触发滚动：A 的 20 次移到第二窗口，权重降为 1/1.3
+        inner.record_launch(APP_B);
+        let rolled = inner.calculate_recent_habit_score(APP_A);
+        assert!(
+            (rolled - 20.0 / 1.3).abs() < 1e-12,
+            "滚动后权重应降一档: {rolled}"
+        );
+
+        // 再滚满 7 个窗口后 A 的历史窗口被淘汰
+        for _ in 0..(RECENT_HABIT_WINDOWS as u64 * RECENT_HABIT_WINDOW_EVENTS) {
+            inner.record_launch(APP_B);
+        }
+        assert_eq!(inner.calculate_recent_habit_score(APP_A), 0.0);
+    }
+
+    /// 运行态快照恢复后事件序号与窗口不变，衰减距离跨重启连续。
+    #[test]
+    fn snapshot_restore_keeps_event_clock() {
+        let mut inner = HistoryBoosterInner::new();
+        inner.record_launch(APP_A);
+        for _ in 0..30 {
+            inner.record_launch(APP_B);
+        }
+
+        let restored = HistoryBoosterInner::restore(inner.snapshot());
+        assert_eq!(restored.seq, inner.seq);
+        assert_eq!(
+            restored.calculate_temporal_score(APP_A, 5.0),
+            inner.calculate_temporal_score(APP_A, 5.0)
+        );
+        assert_eq!(
+            restored.calculate_recent_habit_score(APP_A),
+            inner.calculate_recent_habit_score(APP_A)
+        );
+    }
+
+    /// 旧运行态（日期桶 + unix 时间戳）可解析：总次数保留，时间相关项按空态起步。
+    #[test]
+    fn legacy_state_restores_history_without_time_fields() {
+        let legacy: HistoryBoosterState = serde_json::from_str(
+            r#"{
+                "launch_time": [{"date": "2026-01-01", "counts": {"app-a.exe": 5}}],
+                "history_launch_time": {"app-a.exe": 5},
+                "latest_launch_time": {"app-a.exe": 1700000000}
+            }"#,
+        )
+        .expect("旧运行态应可反序列化");
+        let inner = HistoryBoosterInner::restore(legacy);
+        assert_eq!(inner.calculate_history_score(APP_A), 5.0f64.ln_1p());
+        assert_eq!(inner.calculate_temporal_score(APP_A, 5.0), 0.0);
+        assert_eq!(inner.calculate_recent_habit_score(APP_A), 0.0);
     }
 }

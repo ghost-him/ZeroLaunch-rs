@@ -1623,17 +1623,17 @@
         },
         "recent_habit_weight": {
           "label": "Recent habit weight",
-          "desc": "Weight of launch habits in the last 7 days; larger means stronger influence",
+          "desc": "Weight of recent launch habit (7 rolling windows of 20 launches); larger means stronger influence",
           "note": "0 turns this term off"
         },
         "temporal_weight": {
           "label": "Short-term heat weight",
           "desc": "Weight of short-term heat; larger means stronger influence",
-          "note": "Based only on how long since the last launch, so never-launched items have no such term; 0 turns it off"
+          "note": "Based only on how many launches happened since the last launch, so never-launched items have no such term; 0 turns it off"
         },
-        "temporal_decay": {
-          "label": "Heat decay constant (s)",
-          "desc": "Decay time constant of short-term heat; larger decays more slowly"
+        "temporal_event_decay": {
+          "label": "Heat decay constant (launches)",
+          "desc": "Launch-event decay constant of short-term heat; larger decays more slowly"
         }
       }
     },

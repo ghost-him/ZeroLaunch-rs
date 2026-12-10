@@ -6,19 +6,6 @@ pub mod notification;
 pub mod trace_id;
 pub mod waiting_hashmap;
 pub mod windows;
-use chrono::{Local, NaiveDate};
-use time::OffsetDateTime;
-/// 生成当前日期的函数
-pub fn generate_current_date() -> String {
-    let current_date = Local::now().date_naive();
-    current_date.format("%Y-%m-%d").to_string()
-}
-
-/// 生成当前的时间
-pub fn get_current_time() -> i64 {
-    let now = OffsetDateTime::now_utc();
-    now.unix_timestamp()
-}
 
 /// 折叠字符串中的连续空格为单个空格，并去除首尾空格
 ///
@@ -105,13 +92,4 @@ pub fn remove_version_number(input_text: &str) -> String {
     }
 
     ret
-}
-
-/// 计算两个 `%Y-%m-%d` 日期相差的天数。
-/// 参数：from - 起始日期；to - 结束日期。
-/// 返回：相差天数；任一日期解析失败或 `to` 早于 `from`（时钟回拨）时返回 None。
-pub fn days_between(from: &str, to: &str) -> Option<usize> {
-    let from = NaiveDate::parse_from_str(from, "%Y-%m-%d").ok()?;
-    let to = NaiveDate::parse_from_str(to, "%Y-%m-%d").ok()?;
-    usize::try_from((to - from).num_days()).ok()
 }

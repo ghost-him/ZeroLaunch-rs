@@ -3,6 +3,7 @@ use crate::core::config::ConfigManager;
 use crate::core::i18n::I18nManager;
 use crate::core::model::ModelManager;
 use crate::core::search_accuracy::SearchAccuracyStats;
+use crate::core::storage::HostStorage;
 use crate::plugin_framework::plugin_manager::PluginManager;
 use crate::plugin_framework::PluginRegistry;
 use crate::plugin_framework::SessionDispatcher;
@@ -40,6 +41,8 @@ pub struct AppState {
     update_checker: Arc<UpdateChecker>,
     /// 搜索准确率统计（独立文件；bootstrap 首次注入，之后只读）。
     search_accuracy: OnceLock<Arc<SearchAccuracyStats>>,
+    /// 宿主文件服务（配置/数据/缓存三类根目录的唯一来源；bootstrap 注入）。
+    host_storage: OnceLock<Arc<HostStorage>>,
 }
 impl Default for AppState {
     fn default() -> Self {
@@ -69,6 +72,7 @@ impl AppState {
             model_manager: Arc::new(ModelManager::new()),
             update_checker: Arc::new(UpdateChecker::new()),
             search_accuracy: OnceLock::new(),
+            host_storage: OnceLock::new(),
         }
     }
 
@@ -89,6 +93,21 @@ impl AppState {
             .get()
             .cloned()
             .expect("search accuracy not initialized")
+    }
+
+    /// 注入宿主文件服务（bootstrap 启动时调用一次）。
+    /// 参数：storage - 已按配置/数据/缓存目录构造的实例。
+    pub fn set_host_storage(&self, storage: Arc<HostStorage>) {
+        let _ = self.host_storage.set(storage);
+    }
+
+    /// 读取宿主文件服务（功能模块与 IPC 命令共用）。
+    /// 未注入时 panic：bootstrap 顺序不变式保证启动阶段完成注入。
+    pub fn get_host_storage(&self) -> Arc<HostStorage> {
+        self.host_storage
+            .get()
+            .cloned()
+            .expect("host storage not initialized")
     }
 
     pub fn get_config_manager(&self) -> Arc<ConfigManager> {

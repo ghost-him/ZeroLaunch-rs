@@ -6,14 +6,14 @@
 
 use std::sync::Arc;
 
+use crate::core::storage::{HostStorage, StorageArea};
 use lru::LruCache;
 use parking_lot::Mutex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use zerolaunch_plugin_api::host::PluginHandle;
 use zerolaunch_plugin_api::services::model::ModelEmbeddingRequest;
 
-/// 缓存域（PluginHandle::cache_* 的 domain 参数）。
+/// 缓存域（宿主缓存作用域内的相对目录名）。
 pub const CACHE_DOMAIN: &str = "model-embedding";
 /// L1 内存缓存条数上限。
 const L1_CAPACITY: usize = 4096;
@@ -91,17 +91,20 @@ fn decode_vector(data: &[u8]) -> Option<(u32, Vec<f32>)> {
     Some((dimensions, vec))
 }
 
-/// embedding 向量缓存：L1（LRU）+ L2（PluginHandle::cache_* 落盘）。
+/// embedding 向量缓存：L1（LRU）+ L2（宿主文件服务落盘）。
 pub struct EmbeddingCache {
-    handle: Arc<PluginHandle>,
+    /// 宿主文件服务（L2 落在 Cache 作用域）。
+    storage: Arc<HostStorage>,
+    /// 进程内热数据 LRU（仅在读写时短暂加锁）。
     l1: Mutex<LruCache<[u8; 32], Arc<Vec<f32>>>>,
 }
 
 impl EmbeddingCache {
-    /// 创建缓存实例；base_dir 提供缓存服务（经 core PluginHandle 的 cache_* 存取）。
-    pub fn new(handle: Arc<PluginHandle>) -> Self {
+    /// 创建缓存实例。
+    /// 参数：storage - 宿主文件服务（L2 缓存落在 Cache 作用域）。
+    pub fn new(storage: Arc<HostStorage>) -> Self {
         Self {
-            handle,
+            storage,
             l1: Mutex::new(LruCache::new(
                 std::num::NonZeroUsize::new(L1_CAPACITY).unwrap(),
             )),
@@ -113,8 +116,8 @@ impl EmbeddingCache {
         if let Some(vec) = self.l1.lock().get(key) {
             return Some(vec.clone());
         }
-        let rel = l2_rel_key(key);
-        let data = self.handle.cache_get(CACHE_DOMAIN, &rel).await.ok()??;
+        let rel = format!("{CACHE_DOMAIN}/{}", l2_rel_key(key));
+        let data = self.storage.read_bytes(StorageArea::Cache, &rel).ok()??;
         match decode_vector(&data) {
             Some((_dims, vec)) => {
                 let arc = Arc::new(vec);
@@ -122,7 +125,7 @@ impl EmbeddingCache {
                 Some(arc)
             }
             None => {
-                let _ = self.handle.cache_delete(CACHE_DOMAIN, &rel).await;
+                let _ = self.storage.remove(StorageArea::Cache, &rel);
                 None
             }
         }
@@ -132,24 +135,22 @@ impl EmbeddingCache {
     pub async fn put(&self, key: &[u8; 32], dimensions: u32, vec: Vec<f32>) {
         let data = encode_vector(dimensions, &vec);
         self.l1.lock().put(*key, Arc::new(vec));
-        let handle = self.handle.clone();
-        let rel = l2_rel_key(key);
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = handle.cache_put(CACHE_DOMAIN, &rel, &data).await {
+        let storage = self.storage.clone();
+        let rel = format!("{CACHE_DOMAIN}/{}", l2_rel_key(key));
+        // 写入与容量清理都是同步文件 IO：放阻塞线程池，避免占用异步运行时。
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = storage.write_atomic(StorageArea::Cache, &rel, &data) {
                 tracing::warn!("embedding 缓存落盘失败: {}", e);
                 return;
             }
             // 容量控制：L2 超过上限时删除最旧条目（按修改时间），防磁盘无限膨胀。
-            if let Err(e) = handle.cache_cleanup(CACHE_DOMAIN, L2_MAX_ENTRIES).await {
+            if let Err(e) = storage.prune_by_mtime(StorageArea::Cache, CACHE_DOMAIN, L2_MAX_ENTRIES)
+            {
                 tracing::debug!("embedding L2 容量清理失败: {}", e);
             }
         });
     }
 }
-
-/// 扫描 L2 缓存目录，超过 L2_MAX_ENTRIES 时按修改时间删除最旧条目。
-/// 目录结构：<cache_root>/<plugin_id>/<domain>/<sha前2>/<sha>.bin。
-/// 失败仅告警（容量控制是尽力而为，不影响缓存写入）。
 #[cfg(test)]
 mod tests {
     use super::*;

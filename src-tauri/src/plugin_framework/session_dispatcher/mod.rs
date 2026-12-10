@@ -2468,6 +2468,7 @@ impl SessionDispatcher {
 mod tests {
     use super::*;
     use crate::core::config::setting_builders::SchemaBuilder;
+    use crate::core::storage::HostStorage;
     use async_trait::async_trait;
     use tempfile::tempdir;
     use zerolaunch_plugin_api::config::{
@@ -3791,7 +3792,11 @@ mod tests {
     #[tokio::test]
     async fn executed_candidate_records_accuracy() {
         let dir = tempdir().expect("临时目录");
-        let stats = Arc::new(SearchAccuracyStats::load(dir.path()));
+        let stats = Arc::new(SearchAccuracyStats::load(Arc::new(HostStorage::new(
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            dir.path().join("cache"),
+        ))));
         let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
         dispatcher.set_search_accuracy(stats.clone());
         let emitted = Arc::new(Mutex::new(Vec::new()));

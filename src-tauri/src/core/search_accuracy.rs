@@ -1,7 +1,8 @@
+use crate::core::storage::{HostStorage, StorageArea};
 use crate::utils::atomic_file::write_atomic;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
@@ -91,8 +92,8 @@ impl std::error::Error for SearchAccuracyExportError {}
 /// 由 bootstrap 构造并注入 SessionDispatcher：写入口只有 `record`
 /// （候选项执行成功后调用），读入口只有 `snapshot`（IPC 命令）。
 pub struct SearchAccuracyStats {
-    /// 统计文件路径（`<AppConfigDir>/search_accuracy.json`）。
-    path: PathBuf,
+    /// 宿主文件服务（统计固定落在配置作用域的独立文件中）。
+    storage: Arc<HostStorage>,
     /// 内存计数，与文件内容保持一致；仅在载入与 `record` 时写入。
     record: Mutex<AccuracyRecord>,
 }
@@ -100,17 +101,17 @@ pub struct SearchAccuracyStats {
 impl SearchAccuracyStats {
     /// 载入统计文件。
     ///
-    /// 参数：config_dir - 配置目录（统计文件写在该目录下）。
+    /// 参数：storage - 宿主文件服务（统计文件写在配置作用域）。
     /// 返回：统计实例；文件缺失、为空或解析失败时按空统计启动并告警。
-    pub fn load(config_dir: &Path) -> Self {
-        let path = config_dir.join(STATS_FILE_NAME);
-        let record = read_record(&path);
+    pub fn load(storage: Arc<HostStorage>) -> Self {
+        let path = storage.root(StorageArea::Config).join(STATS_FILE_NAME);
+        let record = read_record(&storage);
         debug!(
             "搜索准确率统计已载入: {:?}, 启动 {} 次 / 首位命中 {} 次",
             path, record.total, record.success
         );
         Self {
-            path,
+            storage,
             record: Mutex::new(record),
         }
     }
@@ -145,7 +146,8 @@ impl SearchAccuracyStats {
     pub fn export(&self, dest: &Path) -> Result<(), SearchAccuracyExportError> {
         let content = serde_json::to_string_pretty(&self.snapshot())
             .map_err(|e| SearchAccuracyExportError::Serialize(e.to_string()))?;
-        write_atomic(dest, &content).map_err(|e| SearchAccuracyExportError::Write(e.to_string()))
+        write_atomic(dest, content.as_bytes())
+            .map_err(|e| SearchAccuracyExportError::Write(e.to_string()))
     }
 
     /// 原子写入当前计数；序列化或写入失败仅告警。
@@ -153,32 +155,32 @@ impl SearchAccuracyStats {
         let content = match serde_json::to_string_pretty(record) {
             Ok(content) => content,
             Err(e) => {
-                warn!("搜索准确率统计序列化失败: {:?}, 错误: {}", self.path, e);
+                warn!("搜索准确率统计序列化失败: {}, 错误: {}", STATS_FILE_NAME, e);
                 return;
             }
         };
-        if let Err(e) = write_atomic(&self.path, &content) {
-            warn!("搜索准确率统计写入失败: {:?}, 错误: {}", self.path, e);
+        if let Err(e) =
+            self.storage
+                .write_atomic(StorageArea::Config, STATS_FILE_NAME, content.as_bytes())
+        {
+            warn!("搜索准确率统计写入失败: {}, 错误: {}", STATS_FILE_NAME, e);
         }
     }
 }
 
 /// 读取统计文件；缺失、为空或解析失败时返回空计数。
 ///
-/// 参数：path - 统计文件路径。
+/// 参数：storage - 宿主文件服务（统计文件位于配置作用域）。
 /// 返回：归一化后的计数（success 不超过 total）。
-fn read_record(path: &Path) -> AccuracyRecord {
-    if !path.exists() {
-        debug!("搜索准确率统计文件不存在，按空统计启动: {:?}", path);
-        return AccuracyRecord::default();
-    }
-    let content = match std::fs::read_to_string(path) {
-        Ok(content) => content,
+fn read_record(storage: &HostStorage) -> AccuracyRecord {
+    let content = match storage.read_text(StorageArea::Config, STATS_FILE_NAME) {
+        Ok(Some(content)) => content,
+        Ok(None) => {
+            debug!("搜索准确率统计文件不存在，按空统计启动");
+            return AccuracyRecord::default();
+        }
         Err(e) => {
-            warn!(
-                "搜索准确率统计文件读取失败，按空统计启动: {:?}, 错误: {}",
-                path, e
-            );
+            warn!("搜索准确率统计文件读取失败，按空统计启动: {}", e);
             return AccuracyRecord::default();
         }
     };
@@ -189,8 +191,8 @@ fn read_record(path: &Path) -> AccuracyRecord {
         Ok(record) => record,
         Err(e) => {
             warn!(
-                "搜索准确率统计文件解析失败，按空统计启动: {:?}, 错误: {}",
-                path, e
+                "搜索准确率统计文件解析失败，按空统计启动: {}, 错误: {}",
+                STATS_FILE_NAME, e
             );
             return AccuracyRecord::default();
         }
@@ -210,11 +212,20 @@ fn read_record(path: &Path) -> AccuracyRecord {
 mod tests {
     use super::*;
 
+    /// 构造以临时目录为配置根的宿主文件服务。
+    fn temp_storage(dir: &Path) -> Arc<HostStorage> {
+        Arc::new(HostStorage::new(
+            dir.to_path_buf(),
+            dir.to_path_buf(),
+            dir.join("cache"),
+        ))
+    }
+
     /// 连续记录后计数正确，且重启（重新载入）后统计保留。
     #[test]
     fn record_accumulates_and_survives_reload() {
         let dir = tempfile::tempdir().unwrap();
-        let stats = SearchAccuracyStats::load(dir.path());
+        let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
 
         stats.record("C:/Apps/A.exe", true);
         stats.record("C:/Apps/B.exe", false);
@@ -225,7 +236,7 @@ mod tests {
         assert_eq!(snapshot.success, 2);
         assert_eq!(snapshot.last_identifier.as_deref(), Some("C:/Apps/C.exe"));
 
-        let reloaded = SearchAccuracyStats::load(dir.path()).snapshot();
+        let reloaded = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((reloaded.total, reloaded.success), (3, 2));
         assert_eq!(reloaded.last_identifier.as_deref(), Some("C:/Apps/C.exe"));
     }
@@ -234,12 +245,12 @@ mod tests {
     #[test]
     fn missing_or_corrupted_file_starts_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = SearchAccuracyStats::load(dir.path()).snapshot();
+        let missing = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((missing.total, missing.success), (0, 0));
         assert!(missing.last_identifier.is_none());
 
         std::fs::write(dir.path().join(STATS_FILE_NAME), "{not json").unwrap();
-        let corrupted = SearchAccuracyStats::load(dir.path()).snapshot();
+        let corrupted = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((corrupted.total, corrupted.success), (0, 0));
     }
 
@@ -247,7 +258,7 @@ mod tests {
     #[test]
     fn export_writes_snapshot_json() {
         let dir = tempfile::tempdir().unwrap();
-        let stats = SearchAccuracyStats::load(dir.path());
+        let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
         stats.record("C:/Apps/A.exe", true);
 
         let dest = dir.path().join("export/search_accuracy.json");
@@ -270,7 +281,7 @@ mod tests {
         )
         .unwrap();
 
-        let snapshot = SearchAccuracyStats::load(dir.path()).snapshot();
+        let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((snapshot.total, snapshot.success), (1, 1));
     }
 }

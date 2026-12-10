@@ -4,23 +4,23 @@
 //! 市场模块不直接依赖 plugin_framework，安装编排在此层完成。
 
 use crate::commands::bridge_error::{BridgeError, WithTraceId};
+use crate::core::storage::{HostStorage, StorageArea};
 use crate::plugin_market::cache;
 use crate::plugin_market::{GitHubMarketClient, MarketCardMeta, MarketError, MarketRepo};
 use crate::state::app_state::AppState;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
-use zerolaunch_plugin_api::services::path::KnownPath;
 use zerolaunch_plugin_host::PluginInfo;
 use zerolaunch_plugin_protocol::Manifest;
 
 // ── 展示数据磁盘缓存（24h TTL，见 plugin_market::cache） ──────────
 
-/// 列表缓存域：`plugin-cache/core/market-list/`。
+/// 列表缓存域：`<AppDataDir>/cache/market/market-list/`。
 const LIST_CACHE_DOMAIN: &str = "market-list";
 /// 列表缓存键：整个列表一个文件。
 const LIST_CACHE_KEY: &str = "index.json";
-/// 卡片元数据缓存域：`plugin-cache/core/market-meta/`。
+/// 卡片元数据缓存域：`<AppDataDir>/cache/market/market-meta/`。
 const META_CACHE_DOMAIN: &str = "market-meta";
 
 // ── Commands ─────────────────────────────────────────────────────
@@ -56,25 +56,25 @@ pub async fn market_list(
 ) -> Result<MarketListResult, BridgeError> {
     let trace_id = crate::utils::trace_id::generate_trace_id();
     tracing::Span::current().record("trace_id", trace_id.as_str());
-    let handle = state.get_core_handle();
+    let storage = state.get_host_storage();
 
     // 新鲜缓存（且非手动刷新）直接命中；过期条目留给刷新失败时回落。
-    let fallback =
-        match cache::read::<Vec<MarketRepo>>(&handle, LIST_CACHE_DOMAIN, LIST_CACHE_KEY).await {
-            Some((repos, fetched_at)) if !force && cache::is_fresh(fetched_at) => {
-                return Ok(MarketListResult {
-                    repos,
-                    fetched_at,
-                    stale_reason: None,
-                })
-            }
-            stale => stale,
-        };
+    let fallback = match cache::read::<Vec<MarketRepo>>(&storage, LIST_CACHE_DOMAIN, LIST_CACHE_KEY)
+    {
+        Some((repos, fetched_at)) if !force && cache::is_fresh(fetched_at) => {
+            return Ok(MarketListResult {
+                repos,
+                fetched_at,
+                stale_reason: None,
+            })
+        }
+        stale => stale,
+    };
 
     let client = GitHubMarketClient::new();
     let result: Result<MarketListResult, MarketError> = match client.list_repos().await {
         Ok(repos) => {
-            cache::write(&handle, LIST_CACHE_DOMAIN, LIST_CACHE_KEY, &repos).await;
+            cache::write(&storage, LIST_CACHE_DOMAIN, LIST_CACHE_KEY, &repos);
             Ok(MarketListResult {
                 repos,
                 fetched_at: cache::now_unix(),
@@ -112,12 +112,12 @@ pub async fn market_get_meta(
 ) -> Result<MarketCardMeta, BridgeError> {
     let trace_id = crate::utils::trace_id::generate_trace_id();
     tracing::Span::current().record("trace_id", trace_id.as_str());
-    let handle = state.get_core_handle();
+    let storage = state.get_host_storage();
 
     // 仓库全名不合法（无法安全用作缓存文件名）时不做缓存，仍按实时请求返回。
     let cache_key = cache::repo_key(&full_name);
     let cached = match &cache_key {
-        Some(key) => cache::read::<MarketCardMeta>(&handle, META_CACHE_DOMAIN, key).await,
+        Some(key) => cache::read::<MarketCardMeta>(&storage, META_CACHE_DOMAIN, key),
         None => None,
     };
     // 新鲜缓存直接命中（手动刷新除外）；其余条目留作刷新失败时的回落。
@@ -134,7 +134,7 @@ pub async fn market_get_meta(
     if let Ok(meta) = &fresh {
         if cache::is_complete(meta) {
             if let Some(key) = &cache_key {
-                cache::write(&handle, META_CACHE_DOMAIN, key, meta).await;
+                cache::write(&storage, META_CACHE_DOMAIN, key, meta);
             }
         }
     }
@@ -143,9 +143,8 @@ pub async fn market_get_meta(
 
 /// 安装仓库最新发布中的插件包：解析 release → 定位/下载 zip → 交给 PluginManager 安装。
 ///
-/// zip 经 core PluginHandle 缓存接口暂存于 plugin-cache/core/market/<zip 名>
-/// （cache_put 内部完成路径解析与建目录）。若该文件已存在（安装确认弹窗预检时
-/// 下载暂存）则直接复用、不再重复下载；安装完成后经 cache_delete 清理。
+/// zip 经宿主文件服务暂存于 `<AppDataDir>/cache/market/<zip 名>`。若该文件已存在
+/// （安装确认弹窗预检时下载暂存）则直接复用、不再重复下载；安装完成后清理。
 /// 缓存复用安全依据：GitHub release asset 同名不可重复上传（同名即同内容），
 /// 且插件包文件名含版本号，发布新版本时 key 随之变化、自动失效。
 /// `overwrite=true` 时若同名插件已安装则覆盖（复用 plugin_install_local 语义）。
@@ -165,26 +164,20 @@ pub async fn market_install(
         .get_release(&full_name)
         .await
         .with_trace_id(&trace_id)?;
-    let core_handle = state.get_core_handle();
-    let dest = Path::new(
-        &core_handle
-            .resolve_path(KnownPath::AppCacheDir)
-            .with_trace_id(&trace_id)?,
-    )
-    .join(core_handle.plugin_id())
-    .join("market")
-    .join(&release.asset_name);
+    let storage = state.get_host_storage();
+    let rel = format!("market/{}", release.asset_name);
+    let dest = storage
+        .resolve(StorageArea::Cache, &rel)
+        .map_err(|e| BridgeError::validation_failed(format!("插件包文件名不合法: {e}")))
+        .with_trace_id(&trace_id)?;
 
-    // 2. 命中预检暂存则直接复用；未命中才下载（整包入内存后经缓存接口落盘）。
+    // 2. 命中预检暂存则直接复用；未命中才下载（整包入内存后原子落盘）。
     if !dest.exists() {
         let bytes = client
             .download(&release.download_url)
             .await
             .with_trace_id(&trace_id)?;
-        core_handle
-            .cache_put("market", &release.asset_name, &bytes)
-            .await
-            .with_trace_id(&trace_id)?;
+        stage_package(storage.clone(), rel.clone(), bytes, &trace_id).await?;
     } else {
         tracing::info!("命中预检暂存，跳过重复下载: {}", dest.display());
     }
@@ -197,13 +190,43 @@ pub async fn market_install(
         .install(&dest, overwrite, &cm, app_handle)
         .await;
     // 无论安装成败都清理暂存文件。
-    if let Err(e) = core_handle
-        .cache_delete("market", &release.asset_name)
-        .await
-    {
+    if let Err(e) = storage.remove(StorageArea::Cache, &rel) {
         tracing::warn!("清理市场下载暂存文件失败: {}", e);
     }
     install_result.with_trace_id(&trace_id)
+}
+
+/// 将下载的插件包写入宿主缓存暂存目录。
+///
+/// 参数：storage - 宿主文件服务；rel - 缓存作用域内的相对路径；bytes - 包内容；
+///       trace_id - 失败时的追踪标识。
+/// 返回：写入后的绝对路径；文件名非法或写入失败时返回 BridgeError。
+/// 说明：整包写入放阻塞线程池，避免大文件占用异步运行时。
+async fn stage_package(
+    storage: Arc<HostStorage>,
+    rel: String,
+    bytes: Vec<u8>,
+    trace_id: &str,
+) -> Result<PathBuf, BridgeError> {
+    let dest = storage
+        .resolve(StorageArea::Cache, &rel)
+        .map_err(|e| BridgeError::validation_failed(format!("插件包文件名不合法: {e}")))
+        .with_trace_id(trace_id)?;
+    let write_storage = storage;
+    let write_rel = rel;
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        write_storage.write_atomic(StorageArea::Cache, &write_rel, &bytes)
+    })
+    .await;
+    match joined {
+        Ok(Ok(())) => Ok(dest),
+        Ok(Err(e)) => {
+            Err(BridgeError::internal(format!("写入插件包暂存失败: {e}")).with_trace_id(trace_id))
+        }
+        Err(e) => Err(
+            BridgeError::internal(format!("写入插件包暂存任务失败: {e}")).with_trace_id(trace_id),
+        ),
+    }
 }
 
 /// 市场安装预检响应 —— 仓库最新发布的插件包信息 + 包内 manifest。
@@ -248,21 +271,10 @@ pub async fn market_preview_package(
         .await
         .with_trace_id(&trace_id)?;
 
-    // 2. 经 core PluginHandle 缓存接口暂存后交给 PluginManager 解析
-    //    （zip 路径复用与 market_install 相同的解析/建目录逻辑）。
-    let core_handle = state.get_core_handle();
-    core_handle
-        .cache_put("market", &release.asset_name, &bytes)
-        .await
-        .with_trace_id(&trace_id)?;
-    let dest = Path::new(
-        &core_handle
-            .resolve_path(KnownPath::AppCacheDir)
-            .with_trace_id(&trace_id)?,
-    )
-    .join(core_handle.plugin_id())
-    .join("market")
-    .join(&release.asset_name);
+    // 2. 经宿主文件服务暂存后交给 PluginManager 解析。
+    let storage = state.get_host_storage();
+    let rel = format!("market/{}", release.asset_name);
+    let dest = stage_package(storage.clone(), rel.clone(), bytes, &trace_id).await?;
 
     let preview_result = state
         .get_plugin_manager()
@@ -271,10 +283,7 @@ pub async fn market_preview_package(
 
     // 解析失败（包不完整/缺 manifest）时清理暂存，避免坏包残留；成功则保留供安装复用。
     if preview_result.is_err() {
-        if let Err(e) = core_handle
-            .cache_delete("market", &release.asset_name)
-            .await
-        {
+        if let Err(e) = storage.remove(StorageArea::Cache, &rel) {
             tracing::warn!("清理市场预检暂存文件失败: {}", e);
         }
     }
@@ -299,9 +308,10 @@ pub async fn market_discard_preview(
 ) -> Result<(), BridgeError> {
     let trace_id = crate::utils::trace_id::generate_trace_id();
     tracing::Span::current().record("trace_id", trace_id.as_str());
-    state
-        .get_core_handle()
-        .cache_delete("market", &asset_name)
-        .await
+    let storage = state.get_host_storage();
+    let rel = format!("market/{asset_name}");
+    storage
+        .remove(StorageArea::Cache, &rel)
+        .map_err(|e| BridgeError::internal(format!("释放市场预检暂存失败: {e}")))
         .with_trace_id(&trace_id)
 }

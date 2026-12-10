@@ -118,7 +118,7 @@ impl ConfigStore {
     /// 原子写入文件：先写 `.tmp` 再 rename 替换目标。
     /// 避免写入过程中崩溃导致文件截断或损坏。
     fn write_atomic(&self, path: &Path, content: &str) -> Result<(), ConfigError> {
-        write_file_atomic(path, content)?;
+        write_file_atomic(path, content.as_bytes())?;
         Ok(())
     }
 

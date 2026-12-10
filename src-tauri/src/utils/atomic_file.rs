@@ -1,12 +1,12 @@
 use std::io::Write;
 use std::path::Path;
 
-/// 原子写入文本文件：先写同目录下的 `.tmp` 再 rename 覆盖目标。
+/// 原子写入文件：先写同目录下的 `.tmp` 再 rename 覆盖目标。
 ///
 /// 参数：path - 目标路径（父目录不存在时自动创建）；content - 完整文件内容。
 /// 返回：创建目录、写入或重命名失败时的 IO 错误。
 /// 说明：写入中断或崩溃只会留下 `.tmp`，目标文件保持上一次的完整内容。
-pub fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+pub fn write_atomic(path: &Path, content: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -15,7 +15,7 @@ pub fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let tmp_path = path.with_extension("tmp");
     {
         let mut file = std::fs::File::create(&tmp_path)?;
-        file.write_all(content.as_bytes())?;
+        file.write_all(content)?;
         file.sync_all()?;
     }
     // 在 Windows 上，rename 在同一卷内是原子操作

@@ -1,21 +1,21 @@
 //! 市场数据的本地磁盘缓存：24h 时限 + 手动刷新越过时限。
 //!
-//! 落在 core PluginHandle 的缓存域（`<AppCacheDir>/core/<domain>/<key>`，即
-//! `plugin-cache/` 下），不经 StorageService。GitHub 匿名额度按**出口 IP** 计：
+//! 落在宿主文件服务的缓存作用域（`<AppDataDir>/cache/market/<domain>/<key>`），
+//! 与插件缓存（plugin-cache）分离。GitHub 匿名额度按**出口 IP** 计：
 //! 走系统代理的用户与他人共享出口 IP，市场页每次进入都实时请求极易被拖垮
 //! （issue #93），故列表与卡片元数据都先读缓存。
 //!
 //! 缓存即副本：失效点 = [`MARKET_CACHE_TTL_SECS`] 到期，或调用方传 force 绕过；
-//! 触发者 = 下一次市场命令调用（无后台定时器）。`cache_*` 句柄没有修改时间读取
+//! 触发者 = 下一次市场命令调用（无后台定时器）。宿主缓存接口没有修改时间读取
 //! 接口，抓取时刻只能内嵌在载荷信封（[`CacheEnvelope`]）里。
 
 use super::card_meta::is_valid_owner_login;
 use super::MarketCardMeta;
 use super::MarketError;
+use crate::core::storage::{HostStorage, StorageArea};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
-use zerolaunch_plugin_api::host::PluginHandle;
 
 /// 市场数据缓存新鲜期：24 小时。
 pub const MARKET_CACHE_TTL_SECS: u64 = 24 * 60 * 60;
@@ -74,16 +74,22 @@ pub fn pick_card_meta(
     }
 }
 
+/// 市场缓存文件在缓存作用域内的相对路径：`market/<domain>/<key>`。
+fn market_rel(domain: &str, key: &str) -> String {
+    format!("market/{domain}/{key}")
+}
+
 /// 读取缓存条目（不判新鲜期）→ 数据本体 + 抓取时刻（unix 秒）。
 ///
 /// 缺失、读取失败、信封损坏均返回 None（调用方按未缓存处理）；读取失败与解析
 /// 失败只告警——缓存是优化，不能把失败升级成命令错误。
-pub async fn read<T: DeserializeOwned>(
-    handle: &PluginHandle,
+pub fn read<T: DeserializeOwned>(
+    storage: &HostStorage,
     domain: &str,
     key: &str,
 ) -> Option<(T, u64)> {
-    let bytes = match handle.cache_get(domain, key).await {
+    let rel = market_rel(domain, key);
+    let bytes = match storage.read_bytes(StorageArea::Cache, &rel) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return None,
         Err(e) => {
@@ -101,7 +107,7 @@ pub async fn read<T: DeserializeOwned>(
 }
 
 /// 写入缓存条目（整块覆盖，内嵌当前时刻）；失败只告警，不影响本次结果。
-pub async fn write<T: Serialize>(handle: &PluginHandle, domain: &str, key: &str, data: &T) {
+pub fn write<T: Serialize>(storage: &HostStorage, domain: &str, key: &str, data: &T) {
     let envelope = CacheEnvelope {
         fetched_at: now_unix(),
         data,
@@ -113,7 +119,7 @@ pub async fn write<T: Serialize>(handle: &PluginHandle, domain: &str, key: &str,
             return;
         }
     };
-    if let Err(e) = handle.cache_put(domain, key, &bytes).await {
+    if let Err(e) = storage.write_atomic(StorageArea::Cache, &market_rel(domain, key), &bytes) {
         tracing::warn!("写入市场缓存 {}/{} 失败: {}", domain, key, e);
     }
 }

@@ -20,7 +20,6 @@ use zerolaunch_platform_windows::{exe_dir, windows_platform_services};
 use zerolaunch_plugin_api::host::PluginSdkConfig;
 use zerolaunch_plugin_api::services::hotkey::types::HotkeyEventFilter;
 use zerolaunch_plugin_api::services::parameter::DefaultParameterResolver;
-use zerolaunch_plugin_api::services::storage::local_storage::LocalStorageService;
 use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
 use zerolaunch_plugin_api::services::timer::TokioTimerManager;
 use zerolaunch_plugin_api::services::AppResourceService;
@@ -33,6 +32,7 @@ use crate::core::config::event::create_plugin_event_bus;
 use crate::core::config::{ConfigEvent, ConfigManager};
 use crate::core::i18n::I18nManager;
 use crate::core::search_accuracy::SearchAccuracyStats;
+use crate::core::storage::HostStorage;
 use crate::ensure_setting_window;
 use crate::plugin_framework::inspector::Inspector;
 use crate::plugin_framework::plugin_manager::PluginManager;
@@ -111,8 +111,16 @@ pub(crate) async fn init_app_state(
 
     let state: Arc<AppState> = app.state::<Arc<AppState>>().inner().clone();
 
+    // 宿主文件服务：配置 / 数据 / 缓存三类根目录的唯一来源；功能模块只经它读写文件。
+    let host_storage = Arc::new(HostStorage::new(
+        PathBuf::from(&config_dir),
+        PathBuf::from(&app_data_dir),
+        PathBuf::from(&app_data_dir).join("cache"),
+    ));
+    state.set_host_storage(host_storage.clone());
+
     // 搜索准确率统计：独立文件，与用户配置、组件运行态分离；载入失败按空统计启动。
-    let search_accuracy = Arc::new(SearchAccuracyStats::load(Path::new(&config_dir)));
+    let search_accuracy = Arc::new(SearchAccuracyStats::load(host_storage.clone()));
     state.set_search_accuracy(search_accuracy.clone());
     state
         .get_session_dispatcher()
@@ -142,8 +150,7 @@ pub(crate) async fn init_app_state(
 
     info!("=== Phase 1: SDK 初始化 - 创建 HostApi ===");
 
-    let default_storage: Arc<dyn StorageService> =
-        Arc::new(LocalStorageService::new(&app_data_dir));
+    let default_storage: Arc<dyn StorageService> = host_storage.clone();
 
     let default_app_icon_path = app_resource
         .get_icon_path("tips")
@@ -238,10 +245,11 @@ pub(crate) async fn init_app_state(
     state.set_core_handle(core_handle.clone());
     info!("Core PluginHandle 注册完成");
 
-    // embedding 缓存经 core PluginHandle 的本地缓存空间挂载：
-    // 路径 <app_data>/plugin-cache/core/model-embedding/，不经 StorageService，
-    // 仅落在本地缓存目录。
-    let embedding_cache = Arc::new(crate::core::model::EmbeddingCache::new(core_handle.clone()));
+    // embedding 缓存经宿主文件服务落在 <app_data>/cache/model-embedding/，
+    // 与插件缓存（plugin-cache）分离，按宿主可丢弃缓存管理。
+    let embedding_cache = Arc::new(crate::core::model::EmbeddingCache::new(
+        host_storage.clone(),
+    ));
     model_manager.set_cache(embedding_cache);
 
     // 注册安装监控刷新回调：开始菜单变化（平台层去抖合并后）自动刷新候选项缓存。

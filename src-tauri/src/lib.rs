@@ -233,6 +233,9 @@ pub fn run() {
             crate::commands::resource::resource_upload,
             // Plugin Inspector
             crate::commands::inspector::inspector_get_state,
+            // 搜索准确率统计
+            crate::commands::stats::stats_get_search_accuracy,
+            crate::commands::stats::stats_export_search_accuracy,
             // Debug Tools
             crate::commands::debug::debug_test_search_time,
             crate::commands::debug::debug_test_index_time,

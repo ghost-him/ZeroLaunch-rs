@@ -13,6 +13,7 @@ import {
   Store,
   Sparkles,
   LayoutGrid,
+  ChartBar,
 } from 'lucide-vue-next'
 
 const iconMap: Record<string, Component> = {
@@ -26,6 +27,7 @@ const iconMap: Record<string, Component> = {
   store: Store,
   assistant: Sparkles,
   grid: LayoutGrid,
+  chart: ChartBar,
 }
 
 export function renderSidebarIcon(icon: string) {

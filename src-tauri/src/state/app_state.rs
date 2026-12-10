@@ -2,6 +2,7 @@ use crate::core::cli_token::CliToken;
 use crate::core::config::ConfigManager;
 use crate::core::i18n::I18nManager;
 use crate::core::model::ModelManager;
+use crate::core::search_accuracy::SearchAccuracyStats;
 use crate::plugin_framework::plugin_manager::PluginManager;
 use crate::plugin_framework::PluginRegistry;
 use crate::plugin_framework::SessionDispatcher;
@@ -11,6 +12,7 @@ use crate::updater::UpdateChecker;
 use crate::utils::waiting_hashmap::AsyncWaitingHashMap;
 use parking_lot::RwLock;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use tauri::AppHandle;
 use zerolaunch_plugin_api::host::PluginHandle;
 
@@ -36,6 +38,8 @@ pub struct AppState {
     model_manager: Arc<ModelManager>,
     /// 版本更新检查器（托盘、启动自检与设置页共用同一份状态）
     update_checker: Arc<UpdateChecker>,
+    /// 搜索准确率统计（独立文件；bootstrap 首次注入，之后只读）。
+    search_accuracy: OnceLock<Arc<SearchAccuracyStats>>,
 }
 impl Default for AppState {
     fn default() -> Self {
@@ -64,11 +68,27 @@ impl AppState {
             i18n_manager: RwLock::new(None),
             model_manager: Arc::new(ModelManager::new()),
             update_checker: Arc::new(UpdateChecker::new()),
+            search_accuracy: OnceLock::new(),
         }
     }
 
     pub fn get_session_dispatcher(&self) -> &Arc<SessionDispatcher> {
         &self.session_dispatcher
+    }
+
+    /// 注入搜索准确率统计（bootstrap 启动时调用一次）。
+    /// 参数：stats - 已按配置目录载入的统计实例。
+    pub fn set_search_accuracy(&self, stats: Arc<SearchAccuracyStats>) {
+        let _ = self.search_accuracy.set(stats);
+    }
+
+    /// 读取搜索准确率统计（IPC 命令与调度器共用的唯一实例）。
+    /// 未注入时 panic：bootstrap 顺序不变式保证启动阶段完成注入。
+    pub fn get_search_accuracy(&self) -> Arc<SearchAccuracyStats> {
+        self.search_accuracy
+            .get()
+            .cloned()
+            .expect("search accuracy not initialized")
     }
 
     pub fn get_config_manager(&self) -> Arc<ConfigManager> {

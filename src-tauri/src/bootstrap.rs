@@ -32,6 +32,7 @@ use crate::core::config::bias_settings::{bias_settings_to_rules, BiasSettings};
 use crate::core::config::event::create_plugin_event_bus;
 use crate::core::config::{ConfigEvent, ConfigManager};
 use crate::core::i18n::I18nManager;
+use crate::core::search_accuracy::SearchAccuracyStats;
 use crate::ensure_setting_window;
 use crate::plugin_framework::inspector::Inspector;
 use crate::plugin_framework::plugin_manager::PluginManager;
@@ -110,8 +111,24 @@ pub(crate) async fn init_app_state(
 
     let state: Arc<AppState> = app.state::<Arc<AppState>>().inner().clone();
 
+    // 搜索准确率统计：独立文件，与用户配置、组件运行态分离；载入失败按空统计启动。
+    let search_accuracy = Arc::new(SearchAccuracyStats::load(Path::new(&config_dir)));
+    state.set_search_accuracy(search_accuracy.clone());
+    state
+        .get_session_dispatcher()
+        .set_search_accuracy(search_accuracy);
+
     state.set_main_handle(Arc::new(app.app_handle().clone()));
     debug!("应用句柄设置完成");
+
+    // 每次记录准确率后向设置窗口广播最新快照：统计页据此实时刷新。
+    let app_handle_for_stats = state.get_main_handle();
+    state
+        .get_session_dispatcher()
+        .set_search_accuracy_emitter(Arc::new(move |snapshot| {
+            let _ =
+                app_handle_for_stats.emit_to("setting_window", "search-accuracy-updated", snapshot);
+        }));
 
     // 初始化应用资源服务（图标等内置资源）
     // 资源目录与 exe 同级：便携包（exe + icons/ + locales/ 同层）与安装包皆如此。

@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
-import type { BridgeQueryResponse, ConfirmRequest, ConfirmResponse, ComponentInfo, ComponentSchema, ConfigActionDef, ConfigActionPayload, QueryPayload, SearchTimingResult, IndexTimingResult, SearchDetailItem, PluginTranslationCatalog, ExcludeOptions, ExcludeCandidatePayload, HelpHit, HelpAnswer, HelpMessage, HelpNavigation, AgentTrace, PinCandidatePayload, ExecutePinnedPayload } from './contract'
+import type { BridgeQueryResponse, ConfirmRequest, ConfirmResponse, ComponentInfo, ComponentSchema, ConfigActionDef, ConfigActionPayload, QueryPayload, SearchTimingResult, IndexTimingResult, SearchDetailItem, PluginTranslationCatalog, ExcludeOptions, ExcludeCandidatePayload, HelpHit, HelpAnswer, HelpMessage, HelpNavigation, AgentTrace, PinCandidatePayload, ExecutePinnedPayload, SearchAccuracySnapshot } from './contract'
 export interface BridgeError {
   code: string
   message: string
@@ -654,4 +654,24 @@ export function iconGalleryList(): Promise<IconGalleryList> {
 /** 整体重试：清空失败记录并重新排队补齐未缓存的图标。 */
 export function iconGalleryRetryAll(): Promise<IconGalleryList> {
   return invokeCommand<IconGalleryList>('icon_gallery_retry_all')
+}
+
+// ---- 搜索准确率统计 ----
+
+/** 读取搜索准确率统计快照（准确率由调用方按 success / total 计算）。 */
+export function statsGetSearchAccuracy(): Promise<SearchAccuracySnapshot> {
+  return invokeCommand<SearchAccuracySnapshot>('stats_get_search_accuracy')
+}
+
+/** 选择搜索准确率统计的导出路径；用户取消时为 null。 */
+export function pickStatsExportPath(filterLabel: string): Promise<string | null> {
+  return save({
+    defaultPath: 'search_accuracy.json',
+    filters: [{ name: filterLabel, extensions: ['json'] }],
+  })
+}
+
+/** 将当前搜索准确率统计导出为 JSON 文件。 */
+export function statsExportSearchAccuracy(destPath: string): Promise<void> {
+  return invokeCommand<void>('stats_export_search_accuracy', { destPath })
 }

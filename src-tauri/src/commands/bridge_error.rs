@@ -6,6 +6,7 @@ use zerolaunch_plugin_api::services::model::ModelError;
 use zerolaunch_plugin_api::HostApiError;
 
 use crate::core::agent::{AgentError, HELP_AGENT_CONFIG_ID};
+use crate::core::search_accuracy::SearchAccuracyExportError;
 use crate::logging::LogArchiveError;
 use crate::plugin_framework::PluginManagerError;
 use crate::plugin_framework::SessionDispatcherError;
@@ -113,6 +114,19 @@ impl From<ConfigError> for BridgeError {
 
 impl From<SettingsWindowError> for BridgeError {
     fn from(e: SettingsWindowError) -> Self {
+        BridgeError {
+            code: ErrorCode::InternalError,
+            message: e.to_string(),
+            details: Box::new(None),
+            component_id: None,
+            trace_id: String::new(),
+        }
+    }
+}
+
+impl From<SearchAccuracyExportError> for BridgeError {
+    /// 统计导出失败统一映射为内部错误（文件系统失败无更细的用户可操作分类）。
+    fn from(e: SearchAccuracyExportError) -> Self {
         BridgeError {
             code: ErrorCode::InternalError,
             message: e.to_string(),

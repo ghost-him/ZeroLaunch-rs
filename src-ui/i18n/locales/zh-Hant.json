@@ -133,6 +133,7 @@
       "appearance": "外觀設定",
       "models": "模型管理",
       "pipeline": "搜尋管道",
+      "statistics": "統計",
       "plugins": "插件管理",
       "pluginMarket": "插件市集",
       "iconGallery": "圖標",
@@ -186,6 +187,20 @@
       "updateAvailable": "發現新版本 v{version}",
       "viewRelease": "查看發佈頁",
       "checkFailed": "檢查更新失敗，請稍後重試"
+    },
+    "statistics": {
+      "accuracyLabel": "首位命中率",
+      "hits": "首個候選項命中 {success} / {total} 次",
+      "lastCandidate": "最近一次啟動的候選項",
+      "noRecord": "暫無記錄",
+      "empty": "暫無統計資料：在搜尋中啟動候選項後開始累計",
+      "loadFailed": "統計資料載入失敗：{message}",
+      "exportTitle": "匯出資料",
+      "exportHint": "將準確率統計儲存為 JSON 檔案",
+      "exportAction": "匯出",
+      "exportFilter": "JSON 檔案",
+      "exportSuccess": "統計已匯出至 {path}",
+      "exportFailed": "匯出失敗：{message}"
     },
     "save": "應用",
     "reset": "重置為預設",

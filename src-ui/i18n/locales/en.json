@@ -133,6 +133,7 @@
       "appearance": "Appearance",
       "models": "Model Management",
       "pipeline": "Search Pipeline",
+      "statistics": "Statistics",
       "plugins": "Plugins",
       "pluginMarket": "Plugin Market",
       "iconGallery": "Icons",
@@ -186,6 +187,20 @@
       "updateAvailable": "Update available: v{version}",
       "viewRelease": "View release page",
       "checkFailed": "Update check failed, please try again later"
+    },
+    "statistics": {
+      "accuracyLabel": "Top-1 accuracy",
+      "hits": "First candidate hit {success} / {total} times",
+      "lastCandidate": "Last launched candidate",
+      "noRecord": "No record yet",
+      "empty": "No statistics yet: they accumulate as you launch candidates from search.",
+      "loadFailed": "Failed to load statistics: {message}",
+      "exportTitle": "Export data",
+      "exportHint": "Save the accuracy statistics as a JSON file",
+      "exportAction": "Export",
+      "exportFilter": "JSON file",
+      "exportSuccess": "Statistics exported to {path}",
+      "exportFailed": "Export failed: {message}"
     },
     "save": "Apply",
     "reset": "Reset to Default",

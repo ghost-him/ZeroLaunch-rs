@@ -135,6 +135,7 @@
       "plugins": "插件",
       "pluginMarket": "插件市场",
       "pipeline": "搜索管道",
+      "statistics": "统计",
       "iconGallery": "图标",
       "debug": "调试工具",
       "about": "关于",
@@ -186,6 +187,20 @@
       "updateAvailable": "发现新版本 v{version}",
       "viewRelease": "查看发布页",
       "checkFailed": "检查更新失败，请稍后重试"
+    },
+    "statistics": {
+      "accuracyLabel": "首位命中率",
+      "hits": "首个候选项命中 {success} / {total} 次",
+      "lastCandidate": "最近一次启动的候选项",
+      "noRecord": "暂无记录",
+      "empty": "暂无统计数据：在搜索中启动候选项后开始累计",
+      "loadFailed": "统计数据加载失败：{message}",
+      "exportTitle": "导出数据",
+      "exportHint": "将准确率统计保存为 JSON 文件",
+      "exportAction": "导出",
+      "exportFilter": "JSON 文件",
+      "exportSuccess": "统计已导出到 {path}",
+      "exportFailed": "导出失败：{message}"
     },
     "save": "应用",
     "reset": "重置为默认",

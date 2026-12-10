@@ -41,6 +41,8 @@ export interface ParamPanelState {
   candidateItem: ListItem
   fields: ParamField[]
   focusedFieldIndex: number
+  /** 进入参数面板时该候选项是否为列表第 1 项（执行时回传后端做准确率统计）。 */
+  isFirstCandidate: boolean
   /** 最近一次 Enter 提交因存在未填字段被拒；字段编辑时清除。 */
   invalid: boolean
 }
@@ -568,6 +570,7 @@ export const useSearchStore = defineStore('search', () => {
           queryText: query.value,
           generation: currentGeneration.value,
         candidateGeneration: currentCandidateGeneration.value,
+          isFirstCandidate: idx === 0,
         })
       } catch (e) {
         console.error('[doConfirm] Search action failed:', e)
@@ -593,6 +596,7 @@ export const useSearchStore = defineStore('search', () => {
           candidateItem: item,
           fields,
           focusedFieldIndex: 0,
+          isFirstCandidate: idx === 0,
           invalid: false,
         }
       }
@@ -609,6 +613,7 @@ export const useSearchStore = defineStore('search', () => {
       queryText: query.value,
       generation: currentGeneration.value,
         candidateGeneration: currentCandidateGeneration.value,
+      isFirstCandidate: idx === 0,
     }
     resetSessionAndHide()
     try {
@@ -767,6 +772,7 @@ export const useSearchStore = defineStore('search', () => {
       userArgs,
       generation: currentGeneration.value,
         candidateGeneration: currentCandidateGeneration.value,
+      isFirstCandidate: state.isFirstCandidate,
     }
     resetSessionAndHide()
     try {

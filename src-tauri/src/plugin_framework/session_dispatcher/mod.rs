@@ -53,6 +53,7 @@ use crate::core::config::exclusion_settings::{
 };
 use crate::core::config::{ConfigEvent, ConfigManager};
 use crate::core::i18n::I18nManager;
+use crate::core::search_accuracy::{SearchAccuracyEmitter, SearchAccuracyStats};
 use crate::sdk::HostApi;
 use crate::utils::coalescing_refresh::CoalescingRefresh;
 use crate::utils::collapse_repeated_spaces;
@@ -222,6 +223,9 @@ pub enum ConfirmRequest {
         /// 前端最后一次观测到的候选缓存世代（refresh_candidates 递增）。
         /// 后端校验与当前缓存一致，防止刷新后 id 漂移执行错误候选。
         candidate_generation: u64,
+        /// 该候选项在用户列表中的位次是否为第 1 项；None 表示不计入准确率统计
+        /// （插件唤醒候选、行内参数等无排序列表语义的确认不携带）。
+        is_first: Option<bool>,
     },
     /// 插件面板动作：自定义能力调用（面板按键契约 Custom / GotoPanel 回插件）。
     PluginAction {
@@ -324,6 +328,10 @@ pub struct SessionDispatcher {
     /// 查询版本计数器 —— 单一版本域：仅会写会话的入口参与（UI 查询与热键唤醒），
     /// 只读入口（CLI/面板）不分配版本号、结果不作废。
     query_revision: Arc<AtomicU64>,
+    /// 搜索准确率统计（bootstrap 注入；未注入时不记录启动统计）。
+    search_accuracy: RwLock<Option<Arc<SearchAccuracyStats>>>,
+    /// 搜索准确率更新推送回调（bootstrap 注入；未注入时不广播）。
+    search_accuracy_emitter: RwLock<Option<SearchAccuracyEmitter>>,
 }
 
 impl SessionDispatcher {
@@ -354,6 +362,8 @@ impl SessionDispatcher {
             refresh_gate: CoalescingRefresh::new(),
             session_emitter: RwLock::new(None),
             query_revision: Arc::new(AtomicU64::new(0)),
+            search_accuracy: RwLock::new(None),
+            search_accuracy_emitter: RwLock::new(None),
         }
     }
 
@@ -522,6 +532,16 @@ impl SessionDispatcher {
                     None
                 }
             })
+    }
+
+    /// 注入搜索准确率统计（bootstrap 注入；未注入时不记录启动统计）。
+    pub fn set_search_accuracy(&self, stats: Arc<SearchAccuracyStats>) {
+        *self.search_accuracy.write() = Some(stats);
+    }
+
+    /// 注入搜索准确率更新推送回调（bootstrap 拿到 AppHandle 后调用；CLI 场景不注入）。
+    pub fn set_search_accuracy_emitter(&self, emitter: SearchAccuracyEmitter) {
+        *self.search_accuracy_emitter.write() = Some(emitter);
     }
 
     /// 注入会话状态推送回调（bootstrap 拿到 AppHandle 后调用；CLI 场景不注入）。
@@ -1538,6 +1558,7 @@ impl SessionDispatcher {
                     action_id,
                     query_text,
                     user_args,
+                    is_first,
                     ..
                 } = req
                 else {
@@ -1556,6 +1577,7 @@ impl SessionDispatcher {
                                 &action_id,
                                 &query_text,
                                 &user_args,
+                                is_first,
                             )
                             .await
                         {
@@ -1594,6 +1616,7 @@ impl SessionDispatcher {
                                 &action_id,
                                 &query_text,
                                 &user_args,
+                                is_first,
                             )
                             .await
                         {
@@ -1664,8 +1687,10 @@ impl SessionDispatcher {
     }
 
     /// 执行候选项：构造执行上下文 → 记录搜索行为 → 解析执行器 → 执行（含失败回退）。
-    /// 参数：candidate_id - 候选项 ID；action_id - 动作 ID；query_text - 发起确认时的查询文本；
-    ///       user_args - 用户参数（行内参数/参数面板场景）。
+    /// 参数：candidate_id - 候选项 ID；candidate_generation - 候选缓存世代；
+    ///       action_id - 动作 ID；query_text - 发起确认时的查询文本；
+    ///       user_args - 用户参数（行内参数/参数面板场景）；
+    ///       is_first - 是否为用户列表第 1 项（None 表示不计入准确率统计）。
     /// 返回：Ok(()) 或执行错误。
     async fn execute_candidate(
         &self,
@@ -1674,6 +1699,7 @@ impl SessionDispatcher {
         action_id: &str,
         query_text: &str,
         user_args: &[String],
+        is_first: Option<bool>,
     ) -> Result<(), ConfirmError> {
         // 候选世代校验：缓存刷新（60s 定时/安装监控/配置变更）后 id 重排，
         // 旧世代确认载荷可能指向错误候选，直接拒绝。
@@ -1727,13 +1753,30 @@ impl SessionDispatcher {
         }
         // 回车等同 Shift+Enter 的改写、执行器解析、唤醒失败回退均在公共尾段完成
         // （与固定面板执行共用，行为单点维护，见 execute_with_context）。
-        self.execute_with_context(
-            &exec_ctx,
-            action_id,
-            started,
-            &format!("candidate:{}", candidate_id),
-        )
-        .await
+        let result = self
+            .execute_with_context(
+                &exec_ctx,
+                action_id,
+                started,
+                &format!("candidate:{}", candidate_id),
+            )
+            .await;
+        // 准确率统计只记成功启动：执行失败不构成「用户启动了该候选项」。
+        if result.is_ok() {
+            if let Some(is_first) = is_first {
+                // 锁在块内读取并立即释放，落盘不跨 await。
+                let stats = self.search_accuracy.read().clone();
+                if let Some(stats) = stats {
+                    let snapshot = stats.record(exec_ctx.target.payload(), is_first);
+                    // 记录后广播最新快照：设置窗口的统计页据此实时刷新。
+                    let emitter = self.search_accuracy_emitter.read().clone();
+                    if let Some(emitter) = emitter {
+                        emitter(snapshot);
+                    }
+                }
+            }
+        }
+        result
     }
 
     /// 执行器直调公共尾段：唤醒改写 → 解析执行 → 唤醒失败回退。
@@ -2426,6 +2469,7 @@ mod tests {
     use super::*;
     use crate::core::config::setting_builders::SchemaBuilder;
     use async_trait::async_trait;
+    use tempfile::tempdir;
     use zerolaunch_plugin_api::config::{
         ComponentCore, ComponentType, ConfigError, Configurable, SettingDefinition,
     };
@@ -3030,7 +3074,7 @@ mod tests {
 
         // 统一确认路径：resolve → execute → wake_plugin
         dispatcher
-            .execute_candidate(candidate_id, 0, "open", "", &[])
+            .execute_candidate(candidate_id, 0, "open", "", &[], None)
             .await
             .expect("插件候选确认应成功");
 
@@ -3743,6 +3787,40 @@ mod tests {
         candidate_id
     }
 
+    /// 成功执行候选项后写入准确率统计：总次数 +1，首位命中时成功次数 +1，并更新最近标识。
+    #[tokio::test]
+    async fn executed_candidate_records_accuracy() {
+        let dir = tempdir().expect("临时目录");
+        let stats = Arc::new(SearchAccuracyStats::load(dir.path()));
+        let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+        dispatcher.set_search_accuracy(stats.clone());
+        let emitted = Arc::new(Mutex::new(Vec::new()));
+        let emitted_for_cb = emitted.clone();
+        dispatcher.set_search_accuracy_emitter(Arc::new(move |snapshot| {
+            emitted_for_cb
+                .lock()
+                .push((snapshot.total, snapshot.success));
+        }));
+        let executed = Arc::new(Mutex::new(Vec::new()));
+        dispatcher.register_executor(Arc::new(RecordingExecutor::new(executed.clone(), false)));
+        let candidate_id = seed_app_candidate(&dispatcher);
+        set_wake_setting(&dispatcher, false, true).await;
+
+        dispatcher
+            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], Some(true))
+            .await
+            .expect("首个候选项执行应成功");
+        dispatcher
+            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], Some(false))
+            .await
+            .expect("非首个候选项执行应成功");
+
+        let snapshot = stats.snapshot();
+        assert_eq!((snapshot.total, snapshot.success), (2, 1));
+        assert_eq!(snapshot.last_identifier.as_deref(), Some("test.app"));
+        assert_eq!(*emitted.lock(), vec![(1, 1), (2, 1)]);
+    }
+
     /// 开关开启：默认动作被改写成唤醒动作。
     #[tokio::test]
     async fn wake_existing_first_rewrites_default_action() {
@@ -3753,7 +3831,7 @@ mod tests {
         set_wake_setting(&dispatcher, true, true).await;
 
         dispatcher
-            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[])
+            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
             .await
             .expect("开关开启时确认应成功");
 
@@ -3770,7 +3848,7 @@ mod tests {
         set_wake_setting(&dispatcher, false, true).await;
 
         dispatcher
-            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[])
+            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
             .await
             .expect("开关关闭时确认应成功");
 
@@ -3787,7 +3865,7 @@ mod tests {
         set_wake_setting(&dispatcher, true, true).await;
 
         dispatcher
-            .execute_candidate(candidate_id, 0, "execute_admin", "", &[])
+            .execute_candidate(candidate_id, 0, "execute_admin", "", &[], None)
             .await
             .expect("非默认动作确认应成功");
 
@@ -3804,7 +3882,7 @@ mod tests {
         set_wake_setting(&dispatcher, true, false).await;
 
         dispatcher
-            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[])
+            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
             .await
             .expect("回退关闭时确认仍应成功");
 
@@ -3821,7 +3899,7 @@ mod tests {
         set_wake_setting(&dispatcher, true, true).await;
 
         dispatcher
-            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[])
+            .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
             .await
             .expect("回退开启时确认应成功");
 
@@ -4561,6 +4639,7 @@ mod tests {
             query_text: String::new(),
             user_args: Vec::new(),
             generation: routed.generation,
+            is_first: None,
         };
         let err = dispatcher
             .route_confirm("trace-2", req)

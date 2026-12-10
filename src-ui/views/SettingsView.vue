@@ -48,6 +48,9 @@
           :components="selectedCategory?.components ?? []"
         />
 
+        <!-- 搜索准确率统计（常驻页面：首位命中率 + 最近一次启动的候选项） -->
+        <StatisticsView v-else-if="selectedId === 'category_statistics'" />
+
         <!-- Dynamic Category Views -->
         <template v-else-if="selectedCategory">
           <div class="category-header">
@@ -91,6 +94,7 @@ import AssistantView from './settings/AssistantView.vue'
 import PluginsManagement from './settings/PluginsManagement.vue'
 import PluginMarket from './settings/PluginMarket.vue'
 import IconGallery from './settings/IconGallery.vue'
+import StatisticsView from './StatisticsView.vue'
 import { useConfigStore } from '../stores/config-store'
 import { useAssistantStore } from '../stores/assistant-store'
 import { buildSidebarItems, type SidebarCategory } from '../utils/settingsSidebar'

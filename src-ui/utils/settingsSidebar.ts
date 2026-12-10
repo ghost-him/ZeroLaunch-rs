@@ -51,6 +51,8 @@ export function buildSidebarItems(
         { key: 'category_appearance', label: t('settings.sidebar.appearance'), icon: 'palette', type: 'tabs', groupTabs: true, components: appearance },
     { key: 'category_models', label: t('settings.sidebar.models'), icon: 'cpu', type: 'tabs', components: models },
     { key: 'category_pipeline', label: t('settings.sidebar.pipeline'), icon: 'search', type: 'pipeline', components: pipeline },
+    // 搜索准确率统计：常驻页面，展示首位命中率与最近一次启动的候选标识
+    { key: 'category_statistics', label: t('settings.sidebar.statistics'), icon: 'chart', type: 'static' as const },
     // 图标总览：自定义页面（全部图标列表 + 整体重试），并承载图标覆盖配置
     {
       key: 'category_icon_gallery',

@@ -181,6 +181,8 @@ export type ConfirmRequest =
       generation: number
       /** 候选缓存世代：最后一次观测到的世代（查询响应下发），后端校验防 id 漂移。 */
       candidateGeneration: number
+      /** 是否为用户列表第 1 项；无排序列表语义的确认（插件唤醒、行内参数）不携带。 */
+      isFirstCandidate?: boolean
     }
   | {
       kind: 'pluginAction'
@@ -200,6 +202,16 @@ export type ConfirmResponse =
       generation: number
       candidateGeneration: number
     }
+
+/** 搜索准确率统计快照（对应后端 SearchAccuracySnapshot）；准确率由 success / total 计算。 */
+export interface SearchAccuracySnapshot {
+  /** 候选项被成功启动的总次数。 */
+  total: number
+  /** 其中用户列表第 1 项被启动的次数。 */
+  success: number
+  /** 最近一次启动的候选项标识（执行目标原文）；null 表示尚无记录。 */
+  lastIdentifier: string | null
+}
 
 // ---- 配置相关新类型（SchemaKind 驱动） ----
 

@@ -1,6 +1,6 @@
 use crate::core::config::models::PersistentConfig;
+use crate::utils::atomic_file::write_atomic as write_file_atomic;
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
 use zerolaunch_plugin_api::config::ConfigError;
@@ -118,21 +118,7 @@ impl ConfigStore {
     /// 原子写入文件：先写 `.tmp` 再 rename 替换目标。
     /// 避免写入过程中崩溃导致文件截断或损坏。
     fn write_atomic(&self, path: &Path, content: &str) -> Result<(), ConfigError> {
-        // 确保目录存在
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        // 先写临时文件：在写入句柄上 sync_all 才会把数据真正刷入磁盘
-        // （只读句柄上的 sync_all 在 Windows 上不生效）。
-        let tmp_path = path.with_extension("tmp");
-        {
-            let mut file = std::fs::File::create(&tmp_path)?;
-            file.write_all(content.as_bytes())?;
-            file.sync_all()?;
-        }
-        // 在 Windows 上，rename 在同一卷内是原子操作
-        std::fs::rename(&tmp_path, path)?;
+        write_file_atomic(path, content)?;
         Ok(())
     }
 

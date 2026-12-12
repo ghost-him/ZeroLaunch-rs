@@ -1,5 +1,6 @@
 use dashmap::DashMap;
 use parking_lot::RwLock;
+use std::collections::HashMap;
 use std::sync::Arc;
 use zerolaunch_plugin_api::platform::{PlatformCapabilities, PlatformServices};
 use zerolaunch_plugin_api::services::app::AppInfo;
@@ -18,7 +19,6 @@ use zerolaunch_plugin_api::services::model::{
 use zerolaunch_plugin_api::services::parameter::resolver::ParameterResolver;
 use zerolaunch_plugin_api::services::parameter::types::ParameterSnapshot;
 use zerolaunch_plugin_api::services::path::path_resolver::KnownPath;
-use zerolaunch_plugin_api::services::resource::AppResourceService;
 use zerolaunch_plugin_api::services::shell::CommandRunMode;
 use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
 use zerolaunch_plugin_api::services::theme::Theme;
@@ -34,7 +34,7 @@ pub use zerolaunch_plugin_api::host::{
 
 /// 宿主（进程内唯一执行节点）。
 /// 持有平台端口（PlatformServices，由平台 crate 统一工厂注入）与宿主级服务
-/// （storage/model/timer/parameter_resolver/app_resource/icon_cache/主题策略/窗口回调）。
+/// （storage/model/timer/parameter_resolver/app_icon_paths/icon_cache/主题策略/窗口回调）。
 /// 插件经 `register()` 获得只含身份/配置/能力集的 PluginHandle，句柄将全部操作
 /// 委托回宿主（本类型实现的 PluginHost 契约）；宿主再决定直接处理或转发平台实现。
 /// 全局管理操作（窗口控制、通知、热键配置、存储重配置等）保留在 HostApi 上。
@@ -59,7 +59,7 @@ pub struct HostApi {
     /// 存储服务（宿主级，插件与组件资源存储）
     storage: Arc<dyn StorageService>,
     /// 应用资源服务（宿主级）
-    app_resource: Arc<AppResourceService>,
+    app_icon_paths: HashMap<String, String>,
     /// 模型服务（聚合所有模型提供方并按 model_id 路由）
     model_service: Arc<dyn ModelService>,
     /// 宿主当前主题配置模式（system/light/dark）
@@ -155,7 +155,7 @@ impl HostApi {
     /// 参数：name - 图标名称（如 "tray_icon", "web_pages" 等）。
     /// 返回：图标路径，未注册则返回 None。
     pub fn get_app_icon_path(&self, name: &str) -> Option<String> {
-        self.app_resource.get_icon_path(name)
+        self.app_icon_paths.get(name).cloned()
     }
 
     // ===== 通知服务 =====
@@ -528,7 +528,7 @@ impl PluginHost for HostApi {
     // ===== 应用资源服务 =====
 
     fn get_app_icon_path(&self, name: &str) -> Option<String> {
-        self.app_resource.get_icon_path(name)
+        self.app_icon_paths.get(name).cloned()
     }
 
     // ===== 快捷方式解析 =====
@@ -1003,7 +1003,7 @@ pub struct HostApiBuilder {
     parameter_resolver: Option<Arc<dyn ParameterResolver>>,
     timer_manager: Option<Arc<dyn TimerManager>>,
     storage_service: Option<Arc<dyn StorageService>>,
-    app_resource: Option<Arc<AppResourceService>>,
+    app_icon_paths: Option<HashMap<String, String>>,
     model_service: Option<Arc<dyn ModelService>>,
     notify_callback: Option<Arc<dyn Fn(String, String) + Send + Sync + 'static>>,
     hide_window_callback: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
@@ -1023,7 +1023,7 @@ impl HostApiBuilder {
             parameter_resolver: None,
             timer_manager: None,
             storage_service: None,
-            app_resource: None,
+            app_icon_paths: None,
             model_service: None,
             notify_callback: None,
             hide_window_callback: None,
@@ -1066,11 +1066,11 @@ impl HostApiBuilder {
         self
     }
 
-    /// 设置应用资源服务（宿主级）。
-    /// 参数：app_resource - 应用资源服务实例。
+    /// 设置内置图标名到路径的映射（宿主级）。
+    /// 参数：app_icon_paths - 图标名到绝对路径的映射。
     /// 返回：Self（支持链式调用）。
-    pub fn app_resource(mut self, app_resource: Arc<AppResourceService>) -> Self {
-        self.app_resource = Some(app_resource);
+    pub fn app_icon_paths(mut self, app_icon_paths: HashMap<String, String>) -> Self {
+        self.app_icon_paths = Some(app_icon_paths);
         self
     }
 
@@ -1159,9 +1159,9 @@ impl HostApiBuilder {
             storage: self
                 .storage_service
                 .ok_or(HostApiBuildError::MissingComponent("storage_service"))?,
-            app_resource: self
-                .app_resource
-                .ok_or(HostApiBuildError::MissingComponent("app_resource"))?,
+            app_icon_paths: self
+                .app_icon_paths
+                .ok_or(HostApiBuildError::MissingComponent("app_icon_paths"))?,
             model_service: self
                 .model_service
                 .ok_or(HostApiBuildError::MissingComponent("model_service"))?,

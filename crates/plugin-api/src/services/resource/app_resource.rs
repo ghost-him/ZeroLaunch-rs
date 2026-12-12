@@ -1,4 +1,5 @@
 use dashmap::DashMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// 应用内置资源路径服务。
@@ -62,5 +63,12 @@ impl AppResourceService {
     /// 返回：图标目录路径字符串引用。
     pub fn icons_dir(&self) -> &str {
         &self.icons_dir
+    }
+
+    /// 取出图标名到路径的映射（宿主装配 HostApi 时使用）。
+    ///
+    /// 返回：持有的键值对集合。
+    pub fn into_paths(self) -> HashMap<String, String> {
+        self.icon_paths.into_iter().collect()
     }
 }

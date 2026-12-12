@@ -144,9 +144,7 @@ pub(crate) async fn init_app_state(
     // 该次规范化失败即会永久返回 UnknownPath（部分卷不支持规范化查询，见 #92）。
     let resource_dir = exe_dir().expect("无法获取资源目录");
     let icons_dir = resource_dir.join("icons");
-    let app_resource = Arc::new(AppResourceService::new(
-        icons_dir.to_string_lossy().to_string(),
-    ));
+    let app_resource = AppResourceService::new(icons_dir.to_string_lossy().to_string());
 
     info!("=== Phase 1: SDK 初始化 - 创建 HostApi ===");
 
@@ -184,7 +182,7 @@ pub(crate) async fn init_app_state(
             .parameter_resolver(Arc::new(DefaultParameterResolver::new()))
             .timer_manager(Arc::new(TokioTimerManager::new()))
             .storage_service(default_storage)
-            .app_resource(app_resource)
+            .app_icon_paths(app_resource.into_paths())
             .model_service(model_manager.clone())
             .set_window_position_callback(move |x, y| {
                 if let Some(window) = app_handle_for_set_pos.get_webview_window("main") {

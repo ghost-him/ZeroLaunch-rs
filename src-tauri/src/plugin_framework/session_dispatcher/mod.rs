@@ -2509,7 +2509,7 @@ mod tests {
             .parameter_resolver(Arc::new(StubParameterResolver))
             .timer_manager(Arc::new(TokioTimerManager::new()))
             .storage_service(storage)
-            .app_resource(Arc::new(AppResourceService::new("mock_icons".to_string())))
+            .app_icon_paths(AppResourceService::new("mock_icons".to_string()).into_paths())
             .model_service(Arc::new(StubModelService))
             .notify_callback(|_, _| {})
             .hide_window_callback(|| {})

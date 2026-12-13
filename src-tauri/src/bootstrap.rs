@@ -318,8 +318,12 @@ pub(crate) async fn init_app_state(
     info!("=== Phase 4: 第三方插件加载 ===");
 
     plugin_manager.init_host_manager(Path::new(&app_data_dir), builtin_component_ids);
+    let is_third_party_enabled = {
+        let cm = state.get_config_manager();
+        move |plugin_id: &str| cm.is_enabled(plugin_id)
+    };
     plugin_manager
-        .load_all_third_party(app_handle_for_third_party_plugins)
+        .load_all_third_party(app_handle_for_third_party_plugins, is_third_party_enabled)
         .await;
 
     // 候选项采集移出启动串行链：窗口/托盘在 init_app_state 返回后立即创建，
@@ -470,12 +474,20 @@ pub(crate) async fn init_plugin_system(
     let host_api_for_events = state.get_host_api();
     let state_for_events = state.clone();
     let model_manager_for_events = state.get_model_manager();
+    let pm_for_events = plugin_manager.clone();
     let mut event_receiver = config_manager.event_sender().subscribe();
     tauri::async_runtime::spawn(async move {
         loop {
             match event_receiver.recv().await {
                 Ok(event) => {
                     event_router.handle_config_event(&event).await;
+                    // 插件运行时注册/解注册已经 CM 转发并由 Dispatcher 完成组件与管道更新；
+                    // 到这里唤醒启停命令的等待者，命令返回时组件集合已与运行态一致。
+                    if let ConfigEvent::PluginRegistered(registration)
+                    | ConfigEvent::PluginUnregistered(registration) = &event
+                    {
+                        pm_for_events.notify_plugin_event_handled(&registration.plugin_id);
+                    }
                     // 内置模型配置变更时重建提供方并刷新模型清单
                     model_manager_for_events
                         .handle_config_event(&cm_for_events, &event)

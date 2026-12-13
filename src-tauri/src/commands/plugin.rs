@@ -135,7 +135,15 @@ pub async fn plugin_reload(
     let trace_id = generate_trace_id();
     tracing::Span::current().record("trace_id", trace_id.as_str());
     let plugin_manager = state.get_plugin_manager();
+    let cm = state.get_config_manager();
     let app_handle = state.get_main_handle();
+
+    // 已停用的第三方插件进程已卸载：重载不应绕过停用语义重新拉起，
+    // 启用（plugin_set_enabled）会按需加载；重载只服务运行中/加载失败的插件。
+    if plugin_manager.installed_metadata(&plugin_id).is_some() && !cm.is_enabled(&plugin_id) {
+        tracing::info!("插件已停用，跳过重载: {}", plugin_id);
+        return Ok(());
+    }
 
     plugin_manager
         .reload(&plugin_id, app_handle)
@@ -166,6 +174,8 @@ pub async fn plugin_uninstall(
 ///
 /// 插件级启用态只写 Plugin 组件（锚点 id 恒等于 plugin_id）；
 /// 管道组件（DataSource 等）由搜索管道页按组件独立启停。
+/// 第三方插件停用即卸载子进程并解注册组件（配置与安装目录保留），
+/// 重新启用时按需拉起；内置插件无子进程，仅切换启用态。
 #[tauri::command]
 #[tracing::instrument(skip(state), fields(trace_id))]
 pub async fn plugin_set_enabled(
@@ -177,6 +187,19 @@ pub async fn plugin_set_enabled(
     tracing::Span::current().record("trace_id", trace_id.as_str());
     let cm = state.get_config_manager();
     let dispatcher = state.get_session_dispatcher();
+    let plugin_manager = state.get_plugin_manager();
+    let app_handle = state.get_main_handle();
+
+    // 第三方插件有独立子进程：启用前先加载并等待组件注册完成（ConfigManager
+    // 的写入需要组件已注册）；停用后卸载进程。内置插件恒在进程内，不走此路径。
+    let managed_third_party = plugin_manager.installed_metadata(&plugin_id).is_some();
+
+    if managed_third_party && enabled {
+        plugin_manager
+            .start_plugin(&plugin_id, app_handle)
+            .await
+            .with_trace_id(&trace_id)?;
+    }
 
     // 插件级启用态只写 Plugin 组件：锚点 id 恒等于 plugin_id（加载期校验），
     // 管道组件由搜索管道页按组件独立管理。
@@ -185,6 +208,13 @@ pub async fn plugin_set_enabled(
 
     // 同步路由/唤醒资格（EnabledChanged 事件异步到达，这里直调保证即时生效）。
     dispatcher.set_plugin_enabled(&plugin_id, enabled);
+
+    if managed_third_party && !enabled {
+        plugin_manager
+            .stop_plugin(&plugin_id)
+            .await
+            .with_trace_id(&trace_id)?;
+    }
 
     // 插件启停影响插件候选项集合（Panel 形态插件的唤醒入口）：变更后立即刷新。
     dispatcher.refresh_candidates().await;

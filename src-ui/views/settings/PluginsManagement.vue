@@ -310,10 +310,9 @@ function handleUninstall(pluginId: string, name: string) {
 async function handleToggleEnabled(row: PluginInfo, enabled: boolean) {
   try {
     await pluginSetEnabled(row.pluginId, enabled)
-    // 行数据来自 plugin_list 快照（不随 configStore 响应式联动），本地同步 enabled 即时回显
-    pluginItems.value = pluginItems.value.map((p) =>
-      p.pluginId === row.pluginId ? { ...p, enabled } : p,
-    )
+    // 启停会改变运行时状态与组件注册（第三方停用后子进程与配置组件均卸载），
+    // 重新拉取列表与组件集合，避免残留旧状态或失效的配置入口。
+    await loadPlugins()
     message.success(
       enabled
         ? t('settings.thirdPartyPlugins.toggleEnabledSuccess')

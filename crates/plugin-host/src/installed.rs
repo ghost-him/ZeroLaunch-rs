@@ -143,23 +143,6 @@ fn affects_installed(path: &Path, root: &Path) -> bool {
 }
 
 impl PluginHostManager {
-    /// 枚举包含 manifest.toml 的插件目录（不解析清单）。
-    /// 返回：目录列表；安装根目录不存在时为空。
-    ///
-    /// 仅用于启动期加载（`load_all_third_party`）；列表/详情一律读内存快照。
-    pub fn scan_dirs(&self) -> Vec<PathBuf> {
-        let mut found = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(self.plugins_dir()) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() && path.join("manifest.toml").exists() {
-                    found.push(path);
-                }
-            }
-        }
-        found
-    }
-
     /// 已安装插件的内存快照（Arc 克隆，无磁盘 IO）。
     pub fn installed_snapshot(&self) -> Vec<Arc<InstalledPlugin>> {
         self.installed_cache.list()
@@ -236,17 +219,24 @@ impl PluginHostManager {
         Ok(())
     }
 
-    /// 安装记录 → 展示条目：已加载取运行时注册，未加载呈现 error 态。
+    /// 安装记录 → 展示条目：已加载取运行时注册；未加载时按启用态区分
+    /// 「用户停用（stopped）」与「加载失败（error）」，两者都无运行时组件。
     /// 参数：installed - 安装记录；is_component_enabled - 组件启用态谓词（由调用方提供）。
-    /// 返回：IPC 展示条目（未加载时组件为空、enabled 为 false）。
+    /// 返回：IPC 展示条目（唯一构造入口为 `PluginInfo::from_metadata`）。
     pub fn to_info(
         &self,
         installed: &InstalledPlugin,
         is_component_enabled: impl Fn(&str) -> bool,
     ) -> PluginInfo {
-        self.get_plugin_info(&installed.metadata.id, is_component_enabled)
+        self.get_plugin_info(&installed.metadata.id, &is_component_enabled)
             .unwrap_or_else(|| {
-                PluginInfo::from_metadata(&installed.metadata, PluginRuntimeState::Error, false)
+                let enabled = is_component_enabled(&installed.metadata.id);
+                let state = if enabled {
+                    PluginRuntimeState::Error
+                } else {
+                    PluginRuntimeState::Stopped
+                };
+                PluginInfo::from_metadata(&installed.metadata, state, enabled)
             })
     }
 }

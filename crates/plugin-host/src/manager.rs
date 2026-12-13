@@ -415,11 +415,18 @@ impl PluginHostManager {
         taken_by_plugin || self.builtin_component_ids.read().contains(id)
     }
 
+    /// 停止插件：关闭子进程并移除全部登记，保留诊断日志（用户停用/暂停）。
+    /// 与 teardown（加载失败清理）的区别：本方法供运行时启停使用，语义是显式停止。
+    pub async fn stop(&self, plugin_id: &str) {
+        info!("Stopping plugin {}", plugin_id);
+        self.teardown(plugin_id).await;
+    }
+
     /// 卸载插件：关闭子进程、移除全部登记并删除诊断日志（含轮转 .log.1）。
     /// 与 teardown（加载失败清理）的区别：teardown 保留日志供故障溯源。
     pub async fn unload(&self, plugin_id: &str) -> Result<(), PluginLoadError> {
         info!("Unloading plugin {}", plugin_id);
-        self.teardown(plugin_id).await;
+        self.stop(plugin_id).await;
         // 显式卸载才删日志：失败清理路径保留诊断日志，便于故障溯源
         for suffix in ["", ".1"] {
             let log_file = self

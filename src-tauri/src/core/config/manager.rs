@@ -7,7 +7,7 @@ use crate::core::config::models::{
 use crate::core::config::registry::ConfigurableRegistry;
 use crate::core::config::store::ConfigStore;
 use parking_lot::RwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
@@ -87,11 +87,14 @@ impl ConfigManager {
             .and_then(|config| config.components.get(&id).cloned());
 
         let initialized = if let Some(state) = &saved_state {
+            // 只保留当前 schema 声明的字段：配置项改名/删除后的遗留键静默忽略，
+            // 避免一个废弃键让整组已保存设置回退默认值。
+            let settings = drop_legacy_settings_keys(&*component, state.settings.clone());
             // 存在已保存配置：验证通过后应用，失败则回退默认值
-            if component.validate_settings(&state.settings).await.is_err() {
+            if component.validate_settings(&settings).await.is_err() {
                 warn!("组件 {} 的已保存配置校验失败，回退默认值", id);
                 false
-            } else if let Err(e) = component.apply_settings(state.settings.clone()).await {
+            } else if let Err(e) = component.apply_settings(settings).await {
                 error!("组件 {} 的已保存配置应用失败: {}, 回退默认值", id, e);
                 false
             } else {
@@ -386,9 +389,12 @@ impl ConfigManager {
                 .insert(component_id.clone(), state.enabled);
 
             if let Some(component) = self.registry.get(component_id) {
+                // 只保留当前 schema 声明的字段：配置项改名/删除后的遗留键静默忽略，
+                // 避免一个废弃键让整组已保存设置回退默认值。
+                let settings = drop_legacy_settings_keys(&*component, state.settings.clone());
                 // 先校验已保存配置是否符合当前 schema；校验失败时回退 schema 默认值
                 // （与 register() 的已保存配置分支一致，避免组件停在未应用的构造默认值上）
-                if let Err(e) = component.validate_settings(&state.settings).await {
+                if let Err(e) = component.validate_settings(&settings).await {
                     warn!(
                         "组件 {} 的已保存配置校验失败，回退默认值: {}",
                         component_id, e
@@ -402,7 +408,7 @@ impl ConfigManager {
                     continue;
                 }
 
-                if let Err(e) = component.apply_settings(state.settings.clone()).await {
+                if let Err(e) = component.apply_settings(settings).await {
                     warn!("加载组件配置失败: {}, 错误: {}", component_id, e);
                 } else {
                     component.on_settings_changed();
@@ -455,7 +461,14 @@ impl ConfigManager {
     /// 此方法仅读取状态、构建数据结构，不执行任何 I/O。
     /// 返回的 PersistentConfig 可供本地持久化或远程同步使用。
     pub fn build_persistent_config(&self) -> PersistentConfig {
-        let mut config = PersistentConfig::default();
+        // 以最近一次加载/保存的快照为底：已安装但当前未注册的组件（停用的第三方
+        // 插件、加载失败的插件）保留 enabled/settings，避免任意一次保存把它们抹掉。
+        let mut config = self
+            .loaded_config
+            .read()
+            .as_ref()
+            .cloned()
+            .unwrap_or_default();
 
         for component in self.registry.get_all() {
             let component_id = component.component_id().to_string();
@@ -550,6 +563,46 @@ impl ConfigManager {
     // endregion
 }
 
+/// 加载期剔除已保存配置中当前 schema 未声明的顶层键。
+///
+/// 配置项改名/删除后，旧文件里的遗留键会让严格校验失败并触发整组设置回退默认值。
+/// 已知字段照常恢复，遗留键只告警并忽略；用户提交的配置仍走完整校验。
+/// 仅用于加载已落盘配置（`register` 恢复与 `load_from_storage`）。
+fn drop_legacy_settings_keys(
+    component: &dyn Configurable,
+    settings: serde_json::Value,
+) -> serde_json::Value {
+    let Some(object) = settings.as_object() else {
+        return settings;
+    };
+    let known: HashSet<String> = component
+        .setting_schema()
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+    // 无 schema 的组件允许自定义结构（如运行态聚合组件），不做过滤。
+    if known.is_empty() {
+        return settings;
+    }
+    let mut kept = serde_json::Map::with_capacity(object.len());
+    let mut dropped = Vec::new();
+    for (key, value) in object {
+        if known.contains(key) {
+            kept.insert(key.clone(), value.clone());
+        } else {
+            dropped.push(key.clone());
+        }
+    }
+    if !dropped.is_empty() {
+        warn!(
+            "组件 {} 的已保存配置含当前 schema 未声明的字段，已忽略: {:?}",
+            component.component_id(),
+            dropped
+        );
+    }
+    serde_json::Value::Object(kept)
+}
+
 /// 从 settings 中剔除当前组件声明为 transient 的 effect 字段。
 ///
 /// transient 字段仅作为动作参数传递给 `config_execute_action`，不应写入持久化 settings。
@@ -600,6 +653,7 @@ fn strip_transient_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::config::setting_builders::SchemaBuilder;
     use serde_json::json;
     use zerolaunch_plugin_api::config::{ComponentCore, SettingDefinition};
     use zerolaunch_plugin_api::plugin::{PluginKind, PluginMetadata, PluginMode, PluginTrigger};
@@ -626,6 +680,49 @@ mod tests {
         }
         fn get_settings(&self) -> serde_json::Value {
             json!({})
+        }
+    }
+
+    /// 带单字段 schema 的组件桩：用于验证加载期遗留键过滤与保存保留。
+    ///
+    /// 仅限本文件（manager.rs 测试模块）内使用。
+    struct SchemaStub {
+        /// 组件 ID、名称、类型等元数据。
+        core: ComponentCore,
+        /// 最近一次 apply_settings 写入的设置（get_settings 原样返回）。
+        deployed: RwLock<serde_json::Value>,
+    }
+    impl SchemaStub {
+        /// 构造一个仅声明 `kept` 字段的组件桩。
+        fn new(id: &str, component_type: ComponentType) -> Self {
+            Self {
+                core: ComponentCore::new(
+                    id.into(),
+                    format!("{id} 名称"),
+                    format!("{id} 描述"),
+                    component_type,
+                    0,
+                ),
+                deployed: RwLock::new(json!({ "kept": "" })),
+            }
+        }
+    }
+    #[async_trait::async_trait]
+    impl Configurable for SchemaStub {
+        fn core(&self) -> &ComponentCore {
+            &self.core
+        }
+        fn setting_schema(&self) -> Vec<SettingDefinition> {
+            vec![SchemaBuilder::text("kept", "保留字段", "schema 内字段")
+                .default("")
+                .build()]
+        }
+        fn get_settings(&self) -> serde_json::Value {
+            self.deployed.read().clone()
+        }
+        async fn apply_settings(&self, settings: serde_json::Value) -> Result<(), ConfigError> {
+            *self.deployed.write() = settings;
+            Ok(())
         }
     }
 
@@ -761,5 +858,95 @@ mod tests {
             "内置组件",
             "插件组件不得覆盖宿主组件"
         );
+    }
+
+    /// 已保存配置中的废弃键应被忽略，已知字段照常恢复（配置改名不触发整组回退）。
+    #[tokio::test]
+    async fn load_from_storage_ignores_unknown_settings_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = PersistentConfig::default();
+        config.components.insert(
+            "legacy-load".to_string(),
+            ComponentPersistentState {
+                enabled: true,
+                settings: json!({ "kept": "value", "removed": 1 }),
+            },
+        );
+        ConfigStore::new(dir.path().to_path_buf())
+            .save(&config)
+            .unwrap();
+
+        let cm = ConfigManager::new(dir.path().to_path_buf());
+        let stub = Arc::new(SchemaStub::new("legacy-load", ComponentType::Core));
+        cm.register(stub.clone()).await;
+        cm.load_from_storage().await.unwrap();
+
+        let settings = stub.get_settings();
+        assert_eq!(settings["kept"], "value", "已知字段必须保留");
+        assert!(settings.get("removed").is_none(), "废弃键必须被忽略");
+    }
+
+    /// 加载后延迟注册的组件（第三方插件）同样只恢复 schema 内字段。
+    #[tokio::test]
+    async fn register_after_load_ignores_unknown_settings_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = PersistentConfig::default();
+        config.components.insert(
+            "legacy-late".to_string(),
+            ComponentPersistentState {
+                enabled: true,
+                settings: json!({ "kept": "late", "removed": true }),
+            },
+        );
+        ConfigStore::new(dir.path().to_path_buf())
+            .save(&config)
+            .unwrap();
+
+        let cm = ConfigManager::new(dir.path().to_path_buf());
+        cm.load_from_storage().await.unwrap();
+        let stub = Arc::new(SchemaStub::new("legacy-late", ComponentType::Plugin));
+        cm.register(stub.clone()).await;
+
+        let settings = stub.get_settings();
+        assert_eq!(settings["kept"], "late", "已知字段必须保留");
+        assert!(settings.get("removed").is_none(), "废弃键必须被忽略");
+    }
+
+    /// 保存时保留未注册组件的配置（停用的第三方插件、加载失败的插件）。
+    #[tokio::test]
+    async fn save_preserves_unregistered_component_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = PersistentConfig::default();
+        config.components.insert(
+            "alive".to_string(),
+            ComponentPersistentState {
+                enabled: true,
+                settings: json!({ "kept": "a" }),
+            },
+        );
+        config.components.insert(
+            "stopped".to_string(),
+            ComponentPersistentState {
+                enabled: false,
+                settings: json!({ "kept": "s" }),
+            },
+        );
+        ConfigStore::new(dir.path().to_path_buf())
+            .save(&config)
+            .unwrap();
+
+        let cm = ConfigManager::new(dir.path().to_path_buf());
+        let alive = Arc::new(SchemaStub::new("alive", ComponentType::Core));
+        cm.register(alive).await;
+        cm.load_from_storage().await.unwrap();
+        cm.save_to_storage().unwrap();
+
+        let saved = ConfigStore::new(dir.path().to_path_buf()).load().unwrap();
+        let stopped = saved
+            .components
+            .get("stopped")
+            .expect("未注册组件的配置必须保留");
+        assert!(!stopped.enabled, "停用态必须保留");
+        assert_eq!(stopped.settings["kept"], "s", "已保存设置必须保留");
     }
 }

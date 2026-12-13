@@ -8,14 +8,16 @@
 //! 注册/解注册通过 PluginRuntimeEvent 广播通道（PM → CM 解耦管道）完成，
 //! ConfigManager 处理配置侧（Configurable）+ 转发 ConfigEvent 到 SessionDispatcher。
 
-use parking_lot::RwLock;
-use std::collections::HashSet;
+use parking_lot::{Mutex, RwLock};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::AppHandle;
 use tauri::Emitter;
+use tokio::sync::oneshot;
 use tracing::{error, info, warn};
 
 use zerolaunch_plugin_api::host::PluginSdkConfig;
@@ -120,6 +122,11 @@ pub struct PluginManager {
     i18n: RwLock<Option<Arc<I18nManager>>>,
     /// PluginHostManager（内部构造，管理子进程生命周期）
     host_manager: RwLock<Option<Arc<PluginHostManager>>>,
+    /// 启停命令等待运行时事件落地的通知者（plugin_id → 等待者）。
+    /// 事件由 bootstrap 订阅循环串行处理；启停命令在事件发送前登记，
+    /// 处理完成后由 `notify_plugin_event_handled` 唤醒，避免紧随其后的
+    /// 列表/配置读取看到旧的组件集合。
+    registration_waiters: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
 }
 
 impl PluginManager {
@@ -130,6 +137,7 @@ impl PluginManager {
             host_api: RwLock::new(None),
             i18n: RwLock::new(None),
             host_manager: RwLock::new(None),
+            registration_waiters: Mutex::new(HashMap::new()),
         }
     }
 
@@ -207,6 +215,47 @@ impl PluginManager {
             .as_ref()
             .cloned()
             .expect("PluginHostManager not set in PluginManager")
+    }
+
+    /// 登记一次插件运行时事件完成通知。
+    ///
+    /// 调用方必须在广播 PluginLoaded/PluginUnloaded 之前登记；bootstrap 的
+    /// ConfigEvent 订阅循环在 ConfigManager 转发且 Dispatcher 更新完组件后调用
+    /// `notify_plugin_event_handled` 唤醒。
+    /// 返回：等待用的 oneshot 接收端。
+    fn register_event_waiter(&self, plugin_id: &str) -> oneshot::Receiver<()> {
+        let (tx, rx) = oneshot::channel();
+        self.registration_waiters
+            .lock()
+            .entry(plugin_id.to_string())
+            .or_default()
+            .push(tx);
+        rx
+    }
+
+    /// 通知某插件的 PluginLoaded/PluginUnloaded 已被 ConfigManager 处理完毕。
+    ///
+    /// 仅由 bootstrap 的 PluginRuntimeEvent 订阅循环调用；唤醒后清空该插件的等待者。
+    pub fn notify_plugin_event_handled(&self, plugin_id: &str) {
+        let waiters = self.registration_waiters.lock().remove(plugin_id);
+        if let Some(waiters) = waiters {
+            for waiter in waiters {
+                let _ = waiter.send(());
+            }
+        }
+    }
+
+    /// 等待插件运行时事件落地；超时返回 false（避免订阅循环异常时命令永久挂起）。
+    async fn wait_event_handled(&self, plugin_id: &str, rx: oneshot::Receiver<()>) -> bool {
+        // 超时上限按插件加载/注册的最长正常耗时估计；超时由调用方决定是否视为失败。
+        const EVENT_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+        match tokio::time::timeout(EVENT_WAIT_TIMEOUT, rx).await {
+            Ok(Ok(())) => true,
+            _ => {
+                warn!("等待插件 {} 的运行时事件处理超时", plugin_id);
+                false
+            }
+        }
     }
 
     // ── 初始化 API ──────────────────────────────────────────────
@@ -597,6 +646,63 @@ impl PluginManager {
         Ok(())
     }
 
+    /// 启动已安装的第三方插件（停用后重新启用）。
+    ///
+    /// 与安装/启动加载共用 `load_single_plugin`；已加载时幂等返回。
+    /// 返回：加载并完成组件注册后 Ok；未安装或加载失败返回错误。
+    pub async fn start_plugin(
+        &self,
+        plugin_id: &str,
+        app_handle: Arc<AppHandle>,
+    ) -> Result<(), PluginManagerError> {
+        validate_plugin_id(plugin_id).map_err(|e| PluginManagerError::Internal(e.to_string()))?;
+        let hm = self.host_manager();
+        if hm.plugins.contains_key(plugin_id) {
+            return Ok(());
+        }
+        hm.refresh_installed();
+        let plugin = hm.installed(plugin_id).ok_or_else(|| {
+            PluginManagerError::PluginNotFound(format!("Plugin not found: {}", plugin_id))
+        })?;
+        // 先登记等待者再加载：PluginLoaded 在 load_single_plugin 内广播，
+        // 等 ConfigManager 完成组件注册后再返回，调用方随后的配置写入才可见。
+        let waiter = self.register_event_waiter(plugin_id);
+        self.load_single_plugin(&plugin.dir, app_handle).await?;
+        if !self.wait_event_handled(plugin_id, waiter).await {
+            return Err(PluginManagerError::Internal(format!(
+                "插件 {} 加载后注册等待超时",
+                plugin_id
+            )));
+        }
+        info!("Plugin {} started", plugin_id);
+        Ok(())
+    }
+
+    /// 停止第三方插件进程：解注册运行时组件、关闭子进程并清理宿主句柄。
+    ///
+    /// 保留安装目录、配置与诊断日志（与 uninstall 区分）；未加载时幂等返回。
+    /// 返回：事件落地后 Ok；插件 id 非法返回错误。
+    pub async fn stop_plugin(&self, plugin_id: &str) -> Result<(), PluginManagerError> {
+        validate_plugin_id(plugin_id).map_err(|e| PluginManagerError::Internal(e.to_string()))?;
+        let hm = self.host_manager();
+        let Some(adapters) = hm.plugins.get(plugin_id).map(|a| a.clone()) else {
+            return Ok(());
+        };
+        // 先登记等待者再广播解注册：等 ConfigManager 摘除组件后再返回，
+        // 避免调用方紧随其后的列表/配置读取看到已停止插件的残留组件。
+        let waiter = self.register_event_waiter(plugin_id);
+        self.plugin_event_tx()
+            .send(PluginRuntimeEvent::PluginUnloaded(adapters))
+            .ok();
+        hm.stop(plugin_id).await;
+        self.i18n_manager().unregister_plugin_catalog(plugin_id);
+        self.host_api().unregister(plugin_id);
+        // 超时只降级告警：进程已停止，组件解注册最终由事件到达完成。
+        let _ = self.wait_event_handled(plugin_id, waiter).await;
+        info!("Plugin {} stopped", plugin_id);
+        Ok(())
+    }
+
     /// 卸载第三方插件。
     /// 成功时发送 `plugin-uninstalled` 事件。
     pub async fn uninstall(
@@ -682,10 +788,16 @@ impl PluginManager {
     ///
     /// 每个插件的注册通过 PluginRuntimeEvent 广播通道（PM → CM）完成，
     /// CM 收到后注册 Configurable 并转发 ConfigEvent 到 SessionDispatcher。
-    pub async fn load_all_third_party(&self, app_handle: Arc<AppHandle>) {
-        let dirs = self.host_manager().scan_dirs();
+    /// 参数：app_handle - 加载期事件发射；is_enabled - 插件级启用态谓词。
+    ///       已禁用的第三方插件跳过加载（停用即停进程，启用时由 start_plugin 拉起）。
+    pub async fn load_all_third_party(
+        &self,
+        app_handle: Arc<AppHandle>,
+        is_enabled: impl Fn(&str) -> bool + Send + Sync,
+    ) {
+        let installed = self.host_manager().installed_snapshot();
 
-        if dirs.is_empty() {
+        if installed.is_empty() {
             info!(
                 "No third-party plugins found in {}",
                 self.plugins_dir().display()
@@ -693,11 +805,19 @@ impl PluginManager {
             return;
         }
 
-        info!("Found {} third-party plugin(s)", dirs.len());
+        info!("Found {} third-party plugin(s)", installed.len());
 
-        for dir in &dirs {
-            if let Err(e) = self.load_single_plugin(dir, app_handle.clone()).await {
-                error!("Failed to load plugin from {}: {}", dir.display(), e);
+        for plugin in installed {
+            let metadata = &plugin.metadata;
+            if !is_enabled(&metadata.id) {
+                info!("第三方插件 {} 已禁用，跳过加载", metadata.id);
+                continue;
+            }
+            if let Err(e) = self
+                .load_single_plugin(&plugin.dir, app_handle.clone())
+                .await
+            {
+                error!("Failed to load plugin from {}: {}", plugin.dir.display(), e);
             }
         }
     }
@@ -893,6 +1013,7 @@ provides = ["data_source"]
 
     /// 已安装但未加载的插件必须以 error 态出现在列表：安装事实来自磁盘清单，
     /// 若列表只取运行时注册，加载失败的插件就会从 UI 消失且无卸载入口。
+    /// 启用态取配置源（无配置条目时按默认启用），不因未加载而伪报禁用。
     #[test]
     fn lists_installed_plugin_that_is_not_loaded() {
         let (pm, dir) = manager_with_installed_plugin();
@@ -908,7 +1029,7 @@ provides = ["data_source"]
         assert_eq!(info.plugin_id, "com.example.sample");
         assert_eq!(info.name, "Sample Plugin");
         assert_eq!(info.state, PluginRuntimeState::Error);
-        assert!(!info.enabled);
+        assert!(info.enabled, "启用态取配置源，加载失败不改变启用事实");
     }
 
     /// 单插件解析以清单 id 为准（目录名可异于 id）；未安装返回 None。

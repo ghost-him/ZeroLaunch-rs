@@ -1,14 +1,14 @@
 use crate::config::{DetailActionDef, FieldAction};
-use once_cell::sync::Lazy;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 /// 编译后的正则表达式缓存，按 pattern 字符串共享。
 /// validate_node 中每次匹配都从该缓存取编译结果，避免重复编译。
-static REGEX_CACHE: Lazy<Mutex<HashMap<String, Regex>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static REGEX_CACHE: LazyLock<Mutex<HashMap<String, Regex>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Settings schema 版本号，用于向前兼容判断。
 pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
 

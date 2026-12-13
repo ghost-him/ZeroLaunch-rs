@@ -112,7 +112,6 @@ thiserror.workspace = true
 uuid.workspace = true
 tokio-util.workspace = true
 walkdir.workspace = true
-once_cell.workspace = true
  lru.workspace = true
  sha2.workspace = true
 bincode-next.workspace = true

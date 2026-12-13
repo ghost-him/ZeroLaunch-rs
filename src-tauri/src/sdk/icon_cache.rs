@@ -3,6 +3,7 @@
 //! 缓存与策略只服务宿主（HostApi 的实现）；平台 crate 通过 IconExtractor
 //! 提供提取与后处理，不感知缓存等级、失败记录与 L1/L2 回填。
 
+use crate::utils::atomic_file::{write_atomic, write_atomic_async};
 use crate::utils::data_url::is_raster_icon;
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;
@@ -154,7 +155,7 @@ impl IconCacheService {
         keys.sort();
         match serde_json::to_vec(&keys) {
             Ok(bytes) => {
-                if let Err(e) = std::fs::write(&path, bytes) {
+                if let Err(e) = write_atomic(&path, &bytes) {
                     warn!("写入图标失败记录失败: {}", e);
                 }
             }
@@ -216,7 +217,7 @@ impl IconCacheService {
         let icon_path = Path::new(&cache_dir).join(key);
         let key_owned = key.to_string();
 
-        if let Err(e) = tokio::fs::write(&icon_path, data).await {
+        if let Err(e) = write_atomic_async(&icon_path, &data).await {
             warn!("写入图标缓存失败 {:?}: {}", icon_path, e);
         } else {
             self.cached_file_hashes.insert(key_owned);

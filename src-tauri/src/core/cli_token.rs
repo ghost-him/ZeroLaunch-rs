@@ -1,8 +1,8 @@
 //! CLI server bearer token generation and persistence.
 
+use crate::utils::atomic_file::write_atomic;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,13 +54,7 @@ pub fn generate_token_string() -> String {
 pub fn persist_cli_token(token: &CliToken, data_dir: &Path) -> Result<(), std::io::Error> {
     let token_path = data_dir.join("cli-token.json");
     let json = serde_json::to_string_pretty(token)?;
-    let tmp_path = token_path.with_extension("tmp");
-    {
-        let mut file = std::fs::File::create(&tmp_path)?;
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&tmp_path, &token_path)
+    write_atomic(&token_path, json.as_bytes())
 }
 
 #[cfg(test)]

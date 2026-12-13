@@ -1,3 +1,5 @@
+use crate::utils::atomic_file::write_atomic_async;
+use crate::utils::file_prune::prune_by_mtime;
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -814,21 +816,12 @@ impl PluginHost for HostApi {
             .path_resolver
             .resolve_path(KnownPath::AppCacheDir)?;
         let path = build_cache_path(&cache_root, plugin_id, domain, key)?;
-        if let Some(parent) = std::path::Path::new(&path).parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|e| {
-                HostApiError::StorageOperationFailed {
-                    file: path.clone(),
-                    reason: format!("创建缓存目录失败: {}", e),
-                }
-            })?;
-        }
-        tokio::fs::write(&path, data)
+        write_atomic_async(std::path::Path::new(&path), data)
             .await
             .map_err(|e| HostApiError::StorageOperationFailed {
                 file: path,
                 reason: format!("写入缓存文件失败: {}", e),
-            })?;
-        Ok(())
+            })
     }
 
     async fn cache_get(
@@ -887,61 +880,16 @@ impl PluginHost for HostApi {
             .join(plugin_id)
             .join(domain);
         let domain_dir_display = domain_dir.to_string_lossy().to_string();
-
-        // 收集全部条目（含两级分片目录）及其修改时间
-        let mut entries: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
-        let mut shards = match tokio::fs::read_dir(&domain_dir).await {
-            Ok(shards) => shards,
-            // 缓存域目录尚未创建：无可淘汰条目
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(cache_dir_error(&domain_dir_display, e)),
-        };
-        while let Some(shard) = shards
-            .next_entry()
+        tauri::async_runtime::spawn_blocking(move || prune_by_mtime(&domain_dir, max_entries))
             .await
-            .map_err(|e| cache_dir_error(&domain_dir_display, e))?
-        {
-            let file_type = shard
-                .file_type()
-                .await
-                .map_err(|e| cache_dir_error(&domain_dir_display, e))?;
-            if !file_type.is_dir() {
-                continue;
-            }
-            let shard_dir = shard.path();
-            let shard_dir_display = shard_dir.to_string_lossy().to_string();
-            let mut files = tokio::fs::read_dir(&shard_dir)
-                .await
-                .map_err(|e| cache_dir_error(&shard_dir_display, e))?;
-            while let Some(file) = files
-                .next_entry()
-                .await
-                .map_err(|e| cache_dir_error(&shard_dir_display, e))?
-            {
-                let file_path = file.path();
-                let metadata = file
-                    .metadata()
-                    .await
-                    .map_err(|e| cache_dir_error(&file_path.to_string_lossy(), e))?;
-                if metadata.is_file() {
-                    entries.push((
-                        metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
-                        file_path,
-                    ));
-                }
-            }
-        }
-
-        if entries.len() <= max_entries {
-            return Ok(());
-        }
-        entries.sort_by_key(|(mtime, _)| *mtime);
-        let excess = entries.len() - max_entries;
-        for (_, path) in entries.into_iter().take(excess) {
-            // 淘汰失败不阻断清理：残留条目由下次清理继续处理
-            let _ = tokio::fs::remove_file(&path).await;
-        }
-        Ok(())
+            .map_err(|e| HostApiError::StorageOperationFailed {
+                file: domain_dir_display.clone(),
+                reason: format!("清理缓存任务失败: {}", e),
+            })?
+            .map_err(|e| HostApiError::StorageOperationFailed {
+                file: domain_dir_display,
+                reason: format!("清理缓存失败: {}", e),
+            })
     }
 
     // ===== 推送式回调注册（插件作用域） =====
@@ -1185,14 +1133,5 @@ impl HostApiBuilder {
                 HostApiBuildError::MissingComponent("set_window_position_callback"),
             )?),
         })
-    }
-}
-
-/// 将缓存目录操作失败映射为宿主 API 错误。
-/// 参数：file - 用于定位问题的缓存路径；e - 底层 IO 错误。
-fn cache_dir_error(file: &str, e: std::io::Error) -> HostApiError {
-    HostApiError::StorageOperationFailed {
-        file: file.to_string(),
-        reason: e.to_string(),
     }
 }

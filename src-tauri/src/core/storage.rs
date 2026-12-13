@@ -5,10 +5,10 @@
 //! 相对路径、统一原子写。插件作用域仍由 PluginHandle 决定命名空间与调用契约。
 
 use crate::utils::atomic_file::write_atomic;
+use crate::utils::file_prune::prune_by_mtime;
 use async_trait::async_trait;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::time::SystemTime;
 use tracing::debug;
 use zerolaunch_plugin_api::services::storage::{StorageError, StorageService};
 
@@ -149,20 +149,7 @@ impl HostStorage {
         max_entries: usize,
     ) -> io::Result<()> {
         let dir = self.resolve(area, rel_dir)?;
-        if !dir.exists() {
-            return Ok(());
-        }
-        let mut files = Vec::new();
-        collect_files(&dir, &mut files)?;
-        if files.len() <= max_entries {
-            return Ok(());
-        }
-        files.sort_by_key(|(modified, _)| *modified);
-        let remove_count = files.len() - max_entries;
-        for (_, path) in files.into_iter().take(remove_count) {
-            std::fs::remove_file(path)?;
-        }
-        Ok(())
+        prune_by_mtime(&dir, max_entries)
     }
 }
 
@@ -287,25 +274,6 @@ fn invalid_path(rel: &str) -> io::Error {
         io::ErrorKind::InvalidInput,
         format!("非法存储相对路径: {rel}"),
     )
-}
-
-/// 递归收集目录下普通文件的修改时间（仅限本模块使用）。
-fn collect_files(dir: &Path, out: &mut Vec<(SystemTime, PathBuf)>) -> io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let path = entry.path();
-        if file_type.is_dir() {
-            collect_files(&path, out)?;
-        } else if file_type.is_file() {
-            let modified = entry
-                .metadata()?
-                .modified()
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            out.push((modified, path));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

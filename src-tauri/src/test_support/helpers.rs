@@ -1,4 +1,4 @@
-//! Helper functions for constructing mock PluginHandle / PluginHost / PlatformServices instances.
+//! 测试桩构造器：组合 `stubs` 中的服务桩，产出 HostApi 所需的 PlatformServices 与 PluginHandle。
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -9,29 +9,29 @@ use std::time::Duration;
 use async_trait::async_trait;
 use parking_lot::RwLock;
 
-use crate::host::{
+use super::stubs::*;
+use zerolaunch_plugin_api::host::{
     build_resource_path, CacheLevel, HostApiError, OpenTarget, PluginHandle, PluginHost,
     PluginSdkConfig,
 };
-use crate::mock::stubs::*;
-use crate::platform::{PlatformCapabilities, PlatformServices};
-use crate::services::app::AppInfo;
-use crate::services::focus_monitor::FocusCallback;
-use crate::services::hotkey::types::{HotkeyCallback, HotkeyEventFilter};
-use crate::services::installation_monitor::types::InstallationCallback;
-use crate::services::model::{
+use zerolaunch_plugin_api::platform::{PlatformCapabilities, PlatformServices};
+use zerolaunch_plugin_api::services::app::AppInfo;
+use zerolaunch_plugin_api::services::focus_monitor::FocusCallback;
+use zerolaunch_plugin_api::services::hotkey::types::{HotkeyCallback, HotkeyEventFilter};
+use zerolaunch_plugin_api::services::installation_monitor::types::InstallationCallback;
+use zerolaunch_plugin_api::services::model::{
     ModelChatRequest, ModelChatResponse, ModelEmbeddingRequest, ModelEmbeddingResponse, ModelError,
     ModelInfo, ModelService, ModelSimilarityRequest, ModelSimilarityResponse,
 };
-use crate::services::parameter::resolver::ParameterResolver;
-use crate::services::parameter::types::ParameterSnapshot;
-use crate::services::path::path_resolver::KnownPath;
-use crate::services::resource::AppResourceService;
-use crate::services::shell::CommandRunMode;
-use crate::services::storage::storage_service::StorageService;
-use crate::services::theme::Theme;
-use crate::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode};
-use crate::services::IconRequest;
+use zerolaunch_plugin_api::services::parameter::resolver::ParameterResolver;
+use zerolaunch_plugin_api::services::parameter::types::ParameterSnapshot;
+use zerolaunch_plugin_api::services::path::path_resolver::KnownPath;
+use zerolaunch_plugin_api::services::resource::AppResourceService;
+use zerolaunch_plugin_api::services::shell::CommandRunMode;
+use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
+use zerolaunch_plugin_api::services::theme::Theme;
+use zerolaunch_plugin_api::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode};
+use zerolaunch_plugin_api::services::IconRequest;
 
 /// 构造全桩 PlatformServices（平台端口）：能力集为空，平台服务均为 Stub 实现。
 /// 用于测试构造 HostApi（镜像真实平台工厂的组件清单），不触达真实平台能力。
@@ -515,7 +515,7 @@ pub fn mock_plugin_handle_recording() -> (
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::theme::ThemeProvider;
+    use zerolaunch_plugin_api::services::theme::ThemeProvider;
 
     /// 固定返回深色主题的主题提供器桩，用于验证 get_theme 的 system 分支确实转发平台面。
     struct DarkThemeProvider;

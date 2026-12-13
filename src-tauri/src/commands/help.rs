@@ -217,6 +217,7 @@ mod tests {
     use crate::commands::bridge_error::ErrorCode;
     use crate::core::agent::{HELP_AGENT_CONFIG_ID, MASK};
     use crate::core::config::setting_builders::SchemaBuilder;
+    use crate::test_support::{mock_plugin_handle, mock_plugin_handle_recording};
     use async_trait::async_trait;
     use parking_lot::{Mutex, RwLock};
     use std::path::Path;
@@ -224,7 +225,6 @@ mod tests {
         ComponentCore, ComponentType, ConfigError, Configurable, SettingDefinition,
     };
     use zerolaunch_plugin_api::host::OpenTarget;
-    use zerolaunch_plugin_api::mock::helpers::{mock_plugin_handle, mock_plugin_handle_recording};
     use zerolaunch_plugin_api::services::model::{
         ChatCapability, ModelChatRequest, ModelChatResponse, ModelChatRole, ModelEmbeddingRequest,
         ModelEmbeddingResponse, ModelError, ModelInfo, ModelKind, ModelService,

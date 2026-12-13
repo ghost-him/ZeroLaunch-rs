@@ -8,6 +8,8 @@ pub mod plugin_framework;
 pub mod plugin_market;
 pub mod sdk;
 pub mod state;
+#[cfg(test)]
+pub mod test_support;
 pub mod tray;
 pub mod updater;
 pub mod utils;

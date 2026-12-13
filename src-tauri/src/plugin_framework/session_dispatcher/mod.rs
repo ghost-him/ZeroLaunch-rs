@@ -2470,13 +2470,12 @@ mod tests {
     use crate::core::config::setting_builders::SchemaBuilder;
     use crate::core::storage::HostStorage;
     use crate::core::timer::TokioTimerManager;
+    use crate::test_support::*;
     use async_trait::async_trait;
     use tempfile::tempdir;
     use zerolaunch_plugin_api::config::{
         ComponentCore, ComponentType, ConfigError, Configurable, SettingDefinition,
     };
-    use zerolaunch_plugin_api::mock::helpers::mock_platform_services;
-    use zerolaunch_plugin_api::mock::*;
     use zerolaunch_plugin_api::plugin::{
         PanelInteraction, PanelKeyAction, PanelKeyBinding, PluginTrigger,
     };

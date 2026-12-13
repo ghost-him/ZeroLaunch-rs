@@ -115,8 +115,7 @@ ZeroLaunch-rs/                          ← Cargo workspace 根
 │   │       ├── platform/               ← PlatformCapability, PlatformCapabilities
 │   │       ├── plugin/                 ← Plugin trait, Query/QueryResponse, 组件 trait, CachedCandidateData
 │   │       ├── services/               ← 能力域 trait（具体数量以代码为准；新增域时**必须**在此登记）
-│   │       ├── common/                 ← DirUtils, ImageUtils
-│   │       └── mock/                   ← Stub 实现 + mock_plugin_handle()（feature = "mock"）
+│   │       └── common/                 ← DirUtils, ImageUtils
 │   ├── plugin-protocol/                ← zerolaunch-plugin-protocol
 │   │   └── src/                        ← JSON-RPC 消息体, 方法名常量, manifest schema, 错误码, codec (LSP Content-Length 帧编解码)
 │   ├── plugin-host/                    ← zerolaunch-plugin-host
@@ -138,6 +137,7 @@ ZeroLaunch-rs/                          ← Cargo workspace 根
         ├── window/                     ← 窗口位置工具函数
         ├── commands/                   ← IPC 命令薄代理
         ├── state/                      ← AppState
+        ├── test_support/               ← cfg(test) 测试桩（Stub 服务 + mock_plugin_handle/MockPluginHost）
         └── utils/                      ← 通用工具
 ```
 
@@ -161,6 +161,7 @@ ZeroLaunch-rs/                          ← Cargo workspace 根
 | `window/` | 窗口位置工具函数 | 无外部依赖 | 包含业务逻辑 |
 | `commands/` | IPC 命令：薄代理层，仅委托 | 全部 | 包含业务逻辑 |
 | `state/` | AppState 定义 | core/、plugin_framework/ | 包含业务方法 |
+| `test_support/` | `#[cfg(test)]` 测试桩：plugin-api 服务 trait 全桩 + `mock_platform_services()` / `MockPluginHost` / `mock_plugin_handle()` | plugin-api 全部公开类型 | 进入发布产物（仅 cfg(test)）、包含业务逻辑 |
 | `utils/` | 通用工具（locale、font_database 等） | 无限制 | 包含业务逻辑 |
 
 ### 各目录详细说明

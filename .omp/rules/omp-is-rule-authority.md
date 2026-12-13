@@ -1,7 +1,7 @@
 ---
 description: 规则与技能的唯一权威在 .omp/ — 新增或改动规则/技能后 MUST 重跑 node utils/sync-agents-view.mjs 同步 通用视图层，NEVER 直接编辑 .agents/ 生成物
 condition: ".*"
-scope: "tool:edit(.omp/rules/**), tool:write(.omp/rules/**), tool:edit(.omp/skills/**/SKILL.md), tool:write(.omp/skills/**/SKILL.md), tool:edit(.omp/RULES.md), tool:edit(.omp/AGENTS.md), tool:edit(.agents/**/*.md), tool:write(.agents/**/*.md)"
+scope: "tool:edit(.omp/rules/**), tool:write(.omp/rules/**), tool:edit(.omp/skills/**/SKILL.md), tool:write(.omp/skills/**/SKILL.md), tool:edit(.omp/RULES.md), tool:write(.omp/RULES.md), tool:edit(.omp/AGENTS.md), tool:write(.omp/AGENTS.md), tool:edit(.agents/**/*.md), tool:write(.agents/**/*.md)"
 ---
 
 # 规则与技能改动流程：先改 `.omp/`，再同步 `.agents/`

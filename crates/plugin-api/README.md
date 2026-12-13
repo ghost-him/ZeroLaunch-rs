@@ -16,7 +16,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-zerolaunch-plugin-api = { path = "../ZeroLaunch-rs/crates/plugin-api", features = ["mock"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 ```
 
@@ -73,37 +72,6 @@ impl Plugin for EchoPlugin {
 
     async fn execute_action(&self, _ctx: &PluginContext, _action_id: &str,
         _payload: serde_json::Value) -> Result<(), PluginError> { Ok(()) }
-}
-```
-
-### 单元测试（使用 mock feature）
-
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zerolaunch_plugin_api::mock::helpers::mock_plugin_handle;
-
-    #[tokio::test]
-    async fn echo_returns_input() {
-        let plugin = EchoPlugin::new();
-        let handle = mock_plugin_handle();
-        let ctx = PluginContext::new("test");
-
-        plugin.init(&ctx, Some(handle)).await.unwrap();
-
-        let q = Query {
-            id: "q1".into(),
-            raw_query: "echo hello".into(),
-            search_term: "hello".into(),
-            confirm: false,
-        };
-        let resp = plugin.query(&ctx, &q).await.unwrap();
-        match resp {
-            QueryResponse::List { results } => assert_eq!(results[0].title, "hello"),
-            _ => panic!("expected List"),
-        }
-    }
 }
 ```
 

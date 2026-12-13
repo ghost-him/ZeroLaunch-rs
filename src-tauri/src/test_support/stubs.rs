@@ -13,42 +13,46 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::MissedTickBehavior;
 
-use crate::host::error::HostApiError;
-use crate::host::open_target::OpenTarget;
-use crate::services::app::app_enumerator::AppEnumerator;
-use crate::services::app::app_launcher::AppLauncher;
-use crate::services::app::AppInfo;
-use crate::services::autostart::AutoStartManager;
-use crate::services::clipboard::ClipboardManager;
-use crate::services::focus_monitor::{FocusCallback, FocusMonitor};
-use crate::services::hotkey::types::{Hotkey, HotkeyCallback, HotkeyEventFilter};
-use crate::services::hotkey::HotkeyManager;
-use crate::services::icon::icon_extractor::IconExtractor;
-use crate::services::installation_monitor::{InstallationCallback, InstallationMonitor};
-use crate::services::parameter::provider::{ProviderError, SystemParameterProvider};
-use crate::services::parameter::resolver::ParameterResolver;
-use crate::services::parameter::types::{ParameterError, ParameterSnapshot};
-use crate::services::path::{KnownPath, PathResolver};
-use crate::services::shell::lnk_resolver::LnkResolver;
-use crate::services::shell::resource_loader::ResourceLoader;
-use crate::services::shell::{CommandRunMode, ShellExecutor};
-use crate::services::storage::storage_error::StorageError;
-use crate::services::storage::storage_service::StorageService;
-use crate::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode};
-use crate::services::window::window_positioner::{
+use zerolaunch_plugin_api::host::error::HostApiError;
+use zerolaunch_plugin_api::host::open_target::OpenTarget;
+use zerolaunch_plugin_api::services::app::app_enumerator::AppEnumerator;
+use zerolaunch_plugin_api::services::app::app_launcher::AppLauncher;
+use zerolaunch_plugin_api::services::app::AppInfo;
+use zerolaunch_plugin_api::services::autostart::AutoStartManager;
+use zerolaunch_plugin_api::services::clipboard::ClipboardManager;
+use zerolaunch_plugin_api::services::focus_monitor::{FocusCallback, FocusMonitor};
+use zerolaunch_plugin_api::services::hotkey::types::{Hotkey, HotkeyCallback, HotkeyEventFilter};
+use zerolaunch_plugin_api::services::hotkey::HotkeyManager;
+use zerolaunch_plugin_api::services::icon::icon_extractor::IconExtractor;
+use zerolaunch_plugin_api::services::installation_monitor::{
+    InstallationCallback, InstallationMonitor,
+};
+use zerolaunch_plugin_api::services::parameter::provider::{
+    ProviderError, SystemParameterProvider,
+};
+use zerolaunch_plugin_api::services::parameter::resolver::ParameterResolver;
+use zerolaunch_plugin_api::services::parameter::types::{ParameterError, ParameterSnapshot};
+use zerolaunch_plugin_api::services::path::{KnownPath, PathResolver};
+use zerolaunch_plugin_api::services::shell::lnk_resolver::LnkResolver;
+use zerolaunch_plugin_api::services::shell::resource_loader::ResourceLoader;
+use zerolaunch_plugin_api::services::shell::{CommandRunMode, ShellExecutor};
+use zerolaunch_plugin_api::services::storage::storage_error::StorageError;
+use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
+use zerolaunch_plugin_api::services::timer::{TimerCallback, TimerId, TimerManager, TimerMode};
+use zerolaunch_plugin_api::services::window::window_positioner::{
     PositionRequest, WindowPosition, WindowPositioner,
 };
-use crate::services::window::WindowManager;
+use zerolaunch_plugin_api::services::window::WindowManager;
 
 // ===== 主题提供方 =====
 
 /// 固定返回浅色主题的主题提供器桩，供测试构造 PluginHandle。
 pub struct StubThemeProvider;
 
-impl crate::services::theme::ThemeProvider for StubThemeProvider {
+impl zerolaunch_plugin_api::services::theme::ThemeProvider for StubThemeProvider {
     /// 返回浅色主题，不触达真实系统主题。
-    fn current_system_theme(&self) -> Result<crate::services::Theme, HostApiError> {
-        Ok(crate::services::Theme::Light)
+    fn current_system_theme(&self) -> Result<zerolaunch_plugin_api::services::Theme, HostApiError> {
+        Ok(zerolaunch_plugin_api::services::Theme::Light)
     }
 }
 
@@ -111,44 +115,54 @@ impl ShellExecutor for StubShellExecutor {
 pub struct StubModelService;
 
 #[async_trait::async_trait]
-impl crate::services::model::ModelService for StubModelService {
-    fn list_models(&self) -> Vec<crate::services::model::ModelInfo> {
+impl zerolaunch_plugin_api::services::model::ModelService for StubModelService {
+    fn list_models(&self) -> Vec<zerolaunch_plugin_api::services::model::ModelInfo> {
         Vec::new()
     }
 
-    fn model_info(&self, _model_id: &str) -> Option<crate::services::model::ModelInfo> {
+    fn model_info(
+        &self,
+        _model_id: &str,
+    ) -> Option<zerolaunch_plugin_api::services::model::ModelInfo> {
         None
     }
 
     async fn chat(
         &self,
-        _req: crate::services::model::ModelChatRequest,
-    ) -> Result<crate::services::model::ModelChatResponse, crate::services::model::ModelError> {
-        Err(crate::services::model::ModelError::NotSupported)
+        _req: zerolaunch_plugin_api::services::model::ModelChatRequest,
+    ) -> Result<
+        zerolaunch_plugin_api::services::model::ModelChatResponse,
+        zerolaunch_plugin_api::services::model::ModelError,
+    > {
+        Err(zerolaunch_plugin_api::services::model::ModelError::NotSupported)
     }
 
     async fn stream_chat(
         &self,
-        _req: crate::services::model::ModelChatRequest,
-        _tx: tokio::sync::mpsc::Sender<crate::services::model::ModelStreamChunk>,
-    ) -> Result<(), crate::services::model::ModelError> {
-        Err(crate::services::model::ModelError::NotSupported)
+        _req: zerolaunch_plugin_api::services::model::ModelChatRequest,
+        _tx: tokio::sync::mpsc::Sender<zerolaunch_plugin_api::services::model::ModelStreamChunk>,
+    ) -> Result<(), zerolaunch_plugin_api::services::model::ModelError> {
+        Err(zerolaunch_plugin_api::services::model::ModelError::NotSupported)
     }
 
     async fn embedding(
         &self,
-        _req: crate::services::model::ModelEmbeddingRequest,
-    ) -> Result<crate::services::model::ModelEmbeddingResponse, crate::services::model::ModelError>
-    {
-        Err(crate::services::model::ModelError::NotSupported)
+        _req: zerolaunch_plugin_api::services::model::ModelEmbeddingRequest,
+    ) -> Result<
+        zerolaunch_plugin_api::services::model::ModelEmbeddingResponse,
+        zerolaunch_plugin_api::services::model::ModelError,
+    > {
+        Err(zerolaunch_plugin_api::services::model::ModelError::NotSupported)
     }
 
     async fn similarity(
         &self,
-        _req: crate::services::model::ModelSimilarityRequest,
-    ) -> Result<crate::services::model::ModelSimilarityResponse, crate::services::model::ModelError>
-    {
-        Err(crate::services::model::ModelError::NotSupported)
+        _req: zerolaunch_plugin_api::services::model::ModelSimilarityRequest,
+    ) -> Result<
+        zerolaunch_plugin_api::services::model::ModelSimilarityResponse,
+        zerolaunch_plugin_api::services::model::ModelError,
+    > {
+        Err(zerolaunch_plugin_api::services::model::ModelError::NotSupported)
     }
 }
 
@@ -156,7 +170,7 @@ impl crate::services::model::ModelService for StubModelService {
 
 /// 剪贴板管理器桩：记录写入文本，供上层断言「谁写了什么」。
 ///
-/// 仅在 `mock` feature 下供测试构造平台面使用（如 issue 工具的剪贴板兜底路径）。
+/// 供测试构造平台面使用（如 issue 工具的剪贴板兜底路径）。
 #[derive(Default)]
 pub struct StubClipboardManager {
     /// 依次写入的文本（按调用顺序，与实际写入时序一致）。

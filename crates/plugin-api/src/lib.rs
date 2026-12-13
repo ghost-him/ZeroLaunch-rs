@@ -9,7 +9,4 @@ pub mod services;
 
 pub use host::*;
 pub use platform::*;
-
-#[cfg(feature = "mock")]
-pub mod mock;
 pub use plugin::*;

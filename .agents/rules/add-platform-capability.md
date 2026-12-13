@@ -33,9 +33,9 @@ description: "新增平台能力流程 — trait 定义在 services/<capability>
 - 特权方法（仅核心调用）→ 只在 `HostApi` 上实现（inherent 方法，不进 `PluginHost` 契约）
 - 通用方法（插件也需要）→ 加 `PluginHost` 契约 + `HostApi` impl（转发 `self.platform` 或直接处理宿主字段）+ `PluginHandle` 委托方法
 
-## Mock 同步
+## 测试桩同步
 
 - 新增能力域/`PluginHost` 方法后，**必须** 同步：
-  - `crates/plugin-api/src/mock/stubs.rs` 增加 `Stub*Service`；
-  - `mock/helpers.rs` 的 `mock_platform_services()`（平台面字段）与 `MockPluginHost`（`PluginHost` 实现）；
-  否则 mock 编译失败
+  - `src-tauri/src/test_support/stubs.rs` 增加 `Stub*Service`；
+  - `src-tauri/src/test_support/helpers.rs` 的 `mock_platform_services()`（平台面字段）与 `MockPluginHost`（`PluginHost` 实现）；
+  否则 `src-tauri` 单元测试编译失败

@@ -206,8 +206,8 @@ fn render_issue_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::mock_plugin_handle_recording;
     use std::collections::HashMap;
-    use zerolaunch_plugin_api::mock::helpers::mock_plugin_handle_recording;
 
     /// 解析链接里的 query 参数（key → 值），失败返回空表。
     fn query_params(url: &str) -> HashMap<String, String> {

@@ -68,7 +68,6 @@ rayon = "1.12.0"
 toml = "1.2"
 semver = "1.0.28"
 futures = "0.3.34"
-mockall = "0.15"
 sys-locale = "0.3.2"
 # Windows
 windows = "0.62.2"

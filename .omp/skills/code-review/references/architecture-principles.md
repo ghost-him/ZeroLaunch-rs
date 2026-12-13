@@ -98,7 +98,7 @@
 | L0 | `utils`、`logging` | 通用基础 | 零 `use crate::` |
 | L1 | `sdk.rs` | 平台抽象 re-export | 零 `use crate::`，仅依赖外部 crate |
 | L2 | `core` | 领域核心（ConfigManager、Configurable、AppCommand） | 零跨模块依赖，完全自包含 |
-| L3 | `plugin_framework` | 框架层（SessionRouter、PluginManager、Pipeline、Registry） | → core, sdk |
+| L3 | `plugin_framework` | 框架层（SessionRouter、PluginManager、Pipeline、Registry） | → core, sdk, builtin_plugin（仅 config/executor 声明） |
 | L3 | `tray`、`window` | 平台相关服务 | → core, sdk |
 | L4 | `builtin_plugin` | 内置插件实现 | → core, plugin_framework, utils |
 | L4 | `state` | 组合根（聚合所有 manager 实例的 AppState） | → core, plugin_framework, sdk, tray |
@@ -113,6 +113,7 @@
 
 - **`state`（L4）作为组合根**，允许引用 L3 的多个不同模块——这是它的职责（聚合）。但 L3 模块不可反向引用 `state`。
 - **`bootstrap`（L6）作为编排层**，允许引用各层做装配。但被装配的模块不可反向引用 `bootstrap`。
+- **`plugin_framework`（L3）→ `builtin_plugin`（L4）**：仅允许引用 `builtin_plugin::{config, executor}` 的声明（内置配置类型与动作 ID 常量由声明者持有，框架必须消费）；禁止引用内置组件的运行实现。`check-deps-direction.sh` 按该例外放行。
 
 ### 已知既有违规（脚本会报，列为"既有问题"）
 

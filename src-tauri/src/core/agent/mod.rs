@@ -18,7 +18,7 @@ mod tools;
 mod trace;
 mod wiki;
 
-pub use context::{bound_history, collect_triggers, search_hits, HelpAskPayload, HelpMessageDto};
+pub use context::{bound_history, collect_triggers, search_hits, HelpAskPayload};
 pub use manual::{ComponentNavigation, ManualHit, SettingsManual};
 pub use settings::{HelpAgentSettings, HELP_AGENT_CONFIG_ID};
 pub use tools::AgentTool;

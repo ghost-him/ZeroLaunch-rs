@@ -23,7 +23,7 @@ description: "动作 ID 归声明它的执行器所有 — 内置执行器的动
 | 第三方插件的动作 | 插件自己的代码内 | 插件私有 |
 | SDK 默认动作（`ActionExecutor::supported_actions` 默认实现） | `crates/plugin-api/src/plugin/types.rs` 的内联值 | 不额外导出常量 |
 
-- 跨模块消费方（`plugin_framework/session_dispatcher.rs`）从 `crate::builtin_plugin::executor::{ACTION_EXECUTE, ACTION_ACTIVATE_WINDOW}` 导入
+- 跨模块消费方（`plugin_framework/session_dispatcher/`）从 `crate::builtin_plugin::executor::{ACTION_EXECUTE, ACTION_ACTIVATE_WINDOW}` 导入
 - 内置执行器的动作常量经 `executor/mod.rs` 再导出，消费方**禁止** 深入私有子模块路径
 
 ## 禁止

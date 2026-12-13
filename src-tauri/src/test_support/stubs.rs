@@ -320,7 +320,18 @@ impl AutoStartManager for StubAutoStartManager {
 
 // ===== 热键管理 =====
 
-pub struct StubHotkeyManager;
+/// 按键管理器桩：记录收到的前缀注销调用，供宿主卸载路径断言。
+#[derive(Default)]
+pub struct StubHotkeyManager {
+    prefixes: Mutex<Vec<String>>,
+}
+
+impl StubHotkeyManager {
+    /// 返回收到的前缀注销调用（按序）。
+    pub fn prefixes(&self) -> Vec<String> {
+        self.prefixes.lock().clone()
+    }
+}
 
 #[async_trait]
 impl HotkeyManager for StubHotkeyManager {
@@ -347,12 +358,25 @@ impl HotkeyManager for StubHotkeyManager {
     }
     fn register_callback(&self, _id: &str, _filter: HotkeyEventFilter, _callback: HotkeyCallback) {}
     fn unregister_callback(&self, _id: &str) {}
-    fn unregister_callbacks_with_prefix(&self, _prefix: &str) {}
+    fn unregister_callbacks_with_prefix(&self, prefix: &str) {
+        self.prefixes.lock().push(prefix.to_string());
+    }
 }
 
 // ===== 安装监控 =====
 
-pub struct StubInstallationMonitor;
+/// 安装监控桩：记录收到的前缀注销调用，供宿主卸载路径断言。
+#[derive(Default)]
+pub struct StubInstallationMonitor {
+    prefixes: Mutex<Vec<String>>,
+}
+
+impl StubInstallationMonitor {
+    /// 返回收到的前缀注销调用（按序）。
+    pub fn prefixes(&self) -> Vec<String> {
+        self.prefixes.lock().clone()
+    }
+}
 
 #[async_trait]
 impl InstallationMonitor for StubInstallationMonitor {
@@ -367,19 +391,34 @@ impl InstallationMonitor for StubInstallationMonitor {
     }
     fn register_callback(&self, _id: &str, _callback: InstallationCallback) {}
     fn unregister_callback(&self, _id: &str) {}
-    fn unregister_callbacks_with_prefix(&self, _prefix: &str) {}
+    fn unregister_callbacks_with_prefix(&self, prefix: &str) {
+        self.prefixes.lock().push(prefix.to_string());
+    }
     fn update_watch_paths(&self, _paths: Vec<String>) {}
     fn update_debounce_secs(&self, _secs: f64) {}
 }
 
 // ===== 焦点监控 =====
 
-pub struct StubFocusMonitor;
+/// 焦点监控桩：记录收到的前缀注销调用，供宿主卸载路径断言。
+#[derive(Default)]
+pub struct StubFocusMonitor {
+    prefixes: Mutex<Vec<String>>,
+}
+
+impl StubFocusMonitor {
+    /// 返回收到的前缀注销调用（按序）。
+    pub fn prefixes(&self) -> Vec<String> {
+        self.prefixes.lock().clone()
+    }
+}
 
 impl FocusMonitor for StubFocusMonitor {
     fn register_callback(&self, _id: &str, _callback: FocusCallback) {}
     fn unregister_callback(&self, _id: &str) {}
-    fn unregister_callbacks_with_prefix(&self, _prefix: &str) {}
+    fn unregister_callbacks_with_prefix(&self, prefix: &str) {
+        self.prefixes.lock().push(prefix.to_string());
+    }
 }
 
 // ===== 存储服务 =====

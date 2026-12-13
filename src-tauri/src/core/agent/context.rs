@@ -146,9 +146,7 @@ pub fn bound_history(history: Vec<HelpMessageDto>) -> Vec<ModelChatMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builtin_plugin::config::help_agent_config::HelpAgentConfigComponent;
-    use crate::commands::bridge_error::{ErrorCode, WithTraceId};
-    use crate::core::agent::{ask_from_config, AskRequest};
+    use crate::core::agent::{ask_from_config, AgentError, AskRequest, HelpAgentSettings};
     use crate::core::agent::{HELP_AGENT_CONFIG_ID, MASK};
     use crate::core::config::setting_builders::SchemaBuilder;
     use crate::test_support::{mock_plugin_handle, mock_plugin_handle_recording};
@@ -241,6 +239,49 @@ mod tests {
 
         async fn apply_settings(&self, settings: serde_json::Value) -> Result<(), ConfigError> {
             let parsed: DemoSettings = serde_json::from_value(settings).unwrap_or_default();
+            *self.settings.write() = parsed;
+            Ok(())
+        }
+    }
+
+    /// 测试用助手配置组件：只有一个 `model_id` 设置，替代内置组件以避免 core 反向依赖。
+    struct TestHelpAgentConfig {
+        core: ComponentCore,
+        settings: RwLock<HelpAgentSettings>,
+    }
+
+    impl TestHelpAgentConfig {
+        fn new() -> Self {
+            Self {
+                core: ComponentCore::new(
+                    HELP_AGENT_CONFIG_ID.to_string(),
+                    "AI 助手".to_string(),
+                    "测试用组件".to_string(),
+                    ComponentType::Core,
+                    55,
+                ),
+                settings: RwLock::new(HelpAgentSettings::default()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Configurable for TestHelpAgentConfig {
+        fn core(&self) -> &ComponentCore {
+            &self.core
+        }
+
+        fn setting_schema(&self) -> Vec<SettingDefinition> {
+            vec![SchemaBuilder::text("model_id", "模型", "助手使用的模型").build()]
+        }
+
+        fn get_settings(&self) -> serde_json::Value {
+            serde_json::to_value(&*self.settings.read()).unwrap_or_default()
+        }
+
+        async fn apply_settings(&self, settings: serde_json::Value) -> Result<(), ConfigError> {
+            let parsed: HelpAgentSettings = serde_json::from_value(settings)
+                .map_err(|e| ConfigError::ValidationFailed(e.to_string()))?;
             *self.settings.write() = parsed;
             Ok(())
         }
@@ -342,15 +383,11 @@ mod tests {
         manager
     }
 
-    /// 注册演示组件与真实助手配置组件；model_id 非空时写入助手配置。
+    /// 注册演示组件与助手配置桩；model_id 非空时写入助手配置。
     async fn test_config(dir: &Path, model_id: &str) -> Arc<ConfigManager> {
         let config = Arc::new(ConfigManager::new(dir.to_path_buf()));
         config.register(Arc::new(DemoConfigComponent::new())).await;
-        config
-            .register(Arc::new(
-                HelpAgentConfigComponent::new(mock_plugin_handle()),
-            ))
-            .await;
+        config.register(Arc::new(TestHelpAgentConfig::new())).await;
         // 显式写入演示组件的「当前值」：证明真实取值进入上下文、密钥被遮蔽
         config
             .apply_settings(
@@ -538,7 +575,6 @@ mod tests {
 
         let answer = ask_from_config(ask(service, config, i18n, "阈值是多少？", &navigation()))
             .await
-            .with_trace_id("test-trace")
             .unwrap();
         assert_eq!(answer.intermediates.len(), 1, "过渡正文应单独成一条消息");
         assert!(
@@ -605,7 +641,6 @@ mod tests {
             &navigation(),
         ))
         .await
-        .with_trace_id("test-trace")
         .unwrap();
 
         // 引用行从答复中剔除，臆造位置被丢弃，标签取说明书译文
@@ -685,9 +720,8 @@ mod tests {
 
         let error = ask_from_config(ask(service.clone(), config, i18n, "   ", &navigation()))
             .await
-            .with_trace_id("test-trace")
             .unwrap_err();
-        assert!(matches!(error.code, ErrorCode::ValidationFailed));
+        assert!(matches!(&error, AgentError::QuestionEmpty));
         assert!(service.requests().is_empty(), "空问题不应触发模型调用");
     }
 
@@ -707,10 +741,9 @@ mod tests {
             &navigation(),
         ))
         .await
-        .with_trace_id("test-trace")
         .unwrap_err();
-        assert!(matches!(error.code, ErrorCode::ValidationFailed));
-        assert!(error.message.contains("未配置模型"), "{}", error.message);
+        assert!(matches!(&error, AgentError::ModelNotConfigured));
+        assert!(error.to_string().contains("未配置模型"), "{}", error);
 
         // 模型不在清单：配置指向清单外的 id
         let unknown = test_config(dir.path(), "ollama/missing-model").await;
@@ -722,10 +755,11 @@ mod tests {
             &navigation(),
         ))
         .await
-        .with_trace_id("test-trace")
         .unwrap_err();
-        assert!(matches!(error.code, ErrorCode::ValidationFailed));
-        assert!(error.message.contains("missing-model"), "{}", error.message);
+        assert!(
+            matches!(&error, AgentError::ModelUnknown(model) if model.contains("missing-model"))
+        );
+        assert!(error.to_string().contains("missing-model"), "{}", error);
         assert!(service.requests().is_empty(), "模型校验失败不应触发调用");
     }
 
@@ -778,10 +812,11 @@ mod tests {
             &navigation(),
         ))
         .await
-        .with_trace_id("test-trace")
         .unwrap_err();
-        assert!(matches!(error.code, ErrorCode::NetworkError));
-        assert_eq!(error.trace_id, "test-trace");
+        assert!(matches!(
+            &error,
+            AgentError::Model(ModelError::ProviderUnavailable(_))
+        ));
     }
 
     /// 历史裁剪：窗口外最旧的消息与角色非法的消息丢弃（保留部分仍为正序）；
@@ -891,7 +926,6 @@ mod tests {
             ],
         })
         .await
-        .with_trace_id("test-trace")
         .unwrap();
 
         assert_eq!(answer.answer, "已打开 GitHub 页面，确认内容后提交即可。");

@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "src-tauri/src/plugin_framework/session_dispatcher.rs"
+globs: "src-tauri/src/plugin_framework/session_dispatcher/**"
 description: "确认/执行路由改动必须同步单测 — 动作改写、失败回退、开关门控分支要覆盖开/关两态"
 ---
 
@@ -16,7 +16,7 @@ description: "确认/执行路由改动必须同步单测 — 动作改写、失
 
 ## 约束
 
-改动以下任一处时，**同一改动内** 在 `session_dispatcher.rs` 的 `mod tests` 补或更新用例：
+改动以下任一处时，**同一改动内** 在 `session_dispatcher/tests.rs` 补或更新用例：
 
 - 动作改写（默认动作 → 唤醒动作）→ 覆盖开关开 / 关两态，断言实际执行的动作序列
 - 失败回退（`ActivationFailed`）→ 覆盖 `launch_new_on_failure` 开 / 关两态

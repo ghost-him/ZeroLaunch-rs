@@ -1,4 +1,5 @@
 use crate::commands::bridge_error::{BridgeError, WithTraceId};
+use crate::commands::icon_events::schedule_icon_backfill;
 use crate::core::config::exclusion_settings::ExclusionKind;
 use crate::ensure_setting_window;
 use crate::plugin_framework::inspector::InspectedQueryEvent;
@@ -316,7 +317,7 @@ pub async fn bridge_query(
             }
 
             if !pending_icons.is_empty() {
-                crate::commands::icon_events::schedule_icon_backfill(
+                schedule_icon_backfill(
                     state.get_main_handle(),
                     core_handle,
                     candidate_generation,

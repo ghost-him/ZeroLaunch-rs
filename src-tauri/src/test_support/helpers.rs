@@ -51,9 +51,9 @@ pub fn mock_platform_services() -> PlatformServices {
         window_handle_provider: Arc::new(StubSystemParameterProvider),
         selection_provider: Arc::new(StubSystemParameterProvider),
         autostart_manager: Arc::new(StubAutoStartManager),
-        hotkey_manager: Arc::new(StubHotkeyManager),
-        installation_monitor: Arc::new(StubInstallationMonitor),
-        focus_monitor: Arc::new(StubFocusMonitor),
+        hotkey_manager: Arc::new(StubHotkeyManager::default()),
+        installation_monitor: Arc::new(StubInstallationMonitor::default()),
+        focus_monitor: Arc::new(StubFocusMonitor::default()),
         clipboard_manager: Arc::new(StubClipboardManager::default()),
         theme_provider: Arc::new(StubThemeProvider),
     }

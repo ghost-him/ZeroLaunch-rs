@@ -41,7 +41,7 @@ const OWNER_AVATAR_SIZE: u32 = 96;
 /// 市场 GET 响应缓存新鲜期（进程内）：期内同 URL 不再发起请求。
 ///
 /// 走 `get_json` 的两处：topic 搜索列表（桶限 10 次/分钟；跨进程/跨会话复用靠
-/// commands 层的 24h 磁盘缓存，这里只挡同一进程内的重复）与安装/预检的最新发布
+/// [`cache`] 的 24h 磁盘缓存，这里只挡同一进程内的重复）与安装/预检的最新发布
 /// 查询（同一 URL 会在“预检 → 确认安装”里连打两次）。
 const GET_CACHE_TTL: Duration = Duration::from_secs(60);
 

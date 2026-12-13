@@ -2,6 +2,7 @@
 //!
 //! 缓存与策略只服务宿主（HostApi 的实现）；平台 crate 通过 IconExtractor
 //! 提供提取与后处理，不感知缓存等级、失败记录与 L1/L2 回填。
+//! 查询结果的进程级后台补齐（同键去重 + 并发限流）也在此实现。
 
 use crate::utils::atomic_file::{write_atomic, write_atomic_async};
 use crate::utils::data_url::is_raster_icon;
@@ -439,7 +440,7 @@ fn read_dir_or_create(path: &str) -> std::io::Result<std::fs::ReadDir> {
     }
 }
 
-/// 查询结果图标的进程级后台补齐：同键去重 + 并发上限，完成后经回调交付像素数据。
+/// 查询结果图标的进程级后台补齐：同键共享一次抓取 + 并发上限，完成后向所有等待方交付像素数据。
 ///
 /// 参数：handle - 图标提取执行体；requests - 待补齐的 (候选 id, 图标请求)；
 ///       on_ready - 单条补齐完成（失败时为默认图标）后的回调。
@@ -449,25 +450,36 @@ pub(crate) fn spawn_backfill(
     requests: Vec<(CandidateId, IconRequest)>,
     on_ready: Arc<dyn Fn(CandidateId, Vec<u8>) + Send + Sync>,
 ) {
-    /// 正在下载的图标缓存键（避免同一图标被多个查询重复抓取）。
-    static INFLIGHT: LazyLock<DashSet<String>> = LazyLock::new(DashSet::new);
+    /// 等待同一缓存键结果的回调：(候选 id, 交付函数)。
+    type Waiter = (CandidateId, Arc<dyn Fn(CandidateId, Vec<u8>) + Send + Sync>);
+    /// 正在抓取的图标缓存键 → 等待该结果的回调（同键不重复抓取，也不丢调用方回填）。
+    static INFLIGHT: LazyLock<DashMap<String, Vec<Waiter>>> = LazyLock::new(DashMap::new);
     /// 全局限流：图标下载不参与查询耗时，但仍需限制并发避免网络风暴。
     static PERMITS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(4)));
 
     for (id, request) in requests {
         let key = request.get_hash_string();
-        if !INFLIGHT.insert(key.clone()) {
-            continue;
+        match INFLIGHT.entry(key.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(mut occupied) => {
+                occupied.get_mut().push((id, on_ready.clone()));
+            }
+            dashmap::mapref::entry::Entry::Vacant(vacant) => {
+                vacant.insert(vec![(id, on_ready.clone())]);
+                let handle = handle.clone();
+                let permits = PERMITS.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _permit = permits.acquire().await;
+                    let data = handle.get_icon_or_default(request).await;
+                    let waiters = INFLIGHT
+                        .remove(&key)
+                        .map(|(_, waiters)| waiters)
+                        .unwrap_or_default();
+                    for (waiter_id, deliver) in waiters {
+                        deliver(waiter_id, data.clone());
+                    }
+                });
+            }
         }
-        let handle = handle.clone();
-        let on_ready = on_ready.clone();
-        let permits = PERMITS.clone();
-        tauri::async_runtime::spawn(async move {
-            let _permit = permits.acquire().await;
-            let data = handle.get_icon_or_default(request).await;
-            INFLIGHT.remove(&key);
-            on_ready(id, data);
-        });
     }
 }
 

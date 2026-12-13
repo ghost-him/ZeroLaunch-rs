@@ -15,7 +15,7 @@ pub enum IconRequest {
     /// 文件扩展名 (.txt, .doc) -> 获取系统关联图标
     #[serde(rename = "extension")]
     Extension(String),
-    /// 已编码的图标数据（data URL 或 base64）-> 解码直通，不做文件/网络提取
+    /// 已编码的图标数据（data URL 或 base64）-> 解码后走常规图标后处理（缩放/转码），不做文件/网络提取
     #[serde(rename = "data")]
     Data(String),
 }

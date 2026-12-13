@@ -5,6 +5,7 @@
 //! 逐项推送 `bridge-icon-updated` 由前端回填。
 
 use crate::commands::bridge_error::BridgeError;
+use crate::commands::icon_events::schedule_icon_backfill;
 use crate::sdk::HostApi;
 use crate::state::app_state::AppState;
 use crate::utils::data_url::to_data_url;
@@ -111,7 +112,7 @@ async fn collect_icons(state: &AppState, retry: bool) -> GalleryIconList {
         });
     }
 
-    crate::commands::icon_events::schedule_icon_backfill(
+    schedule_icon_backfill(
         state.get_main_handle(),
         state.get_core_handle(),
         generation,

@@ -162,6 +162,12 @@ if [ -d "$SRC_DIR" ]; then
             dep_level=$(get_internal_level "$dep")
             [ -z "$dep_level" ] && continue  # unknown top-level module
 
+            # 已登记例外：plugin_framework 只消费内置动作常量与内置配置类型
+            # （见 references/architecture-principles.md P3 特例）。
+            if [ "$caller_mod" = "plugin_framework" ] && [ "$dep" = "builtin_plugin" ]; then
+                continue
+            fi
+
             if [ "$dep_level" -gt "$caller_level" ]; then
                 INTERNAL_VIOLATIONS=$((INTERNAL_VIOLATIONS + 1))
                 echo "[FAIL] $caller_mod (L$caller_level) -> $dep (L$dep_level) — reverse dependency"

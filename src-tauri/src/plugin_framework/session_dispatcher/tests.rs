@@ -60,7 +60,7 @@ fn test_host_api() -> Arc<HostApi> {
 }
 
 /// 触发词路由测试用最小插件桩 —— 仅填充元数据（触发词）与匹配裁决，其余方法空实现。
-/// 避免测试模块引用内置实现（plugin_framework 层不得依赖 builtin_plugin，P3 层级）。
+/// 只引用内置动作常量与配置类型（plugin_framework 仅允许依赖 builtin_plugin 的 config/executor 声明，见 P3 特例）。
 struct TriggerStubPlugin {
     /// 插件级元数据：`trigger_keywords` 决定框架关键词判定的输入。
     metadata: PluginMetadata,

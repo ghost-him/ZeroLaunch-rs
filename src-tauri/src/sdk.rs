@@ -1152,3 +1152,47 @@ impl HostApiBuilder {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{
+        mock_platform_services, MockTimerManager, StubFocusMonitor, StubHotkeyManager,
+        StubInstallationMonitor, StubModelService, StubParameterResolver, StubStorageService,
+    };
+
+    /// 宿主按 `{plugin_id}:` 前缀向按键/安装/焦点三个服务回收回调，重复调用幂等。
+    #[test]
+    fn unregister_plugin_callbacks_uses_plugin_prefix() {
+        let hotkey = Arc::new(StubHotkeyManager::default());
+        let installation = Arc::new(StubInstallationMonitor::default());
+        let focus = Arc::new(StubFocusMonitor::default());
+        let mut platform = mock_platform_services();
+        platform.hotkey_manager = hotkey.clone();
+        platform.installation_monitor = installation.clone();
+        platform.focus_monitor = focus.clone();
+
+        let api = HostApi::builder("mock_icons".to_string())
+            .platform(platform)
+            .parameter_resolver(Arc::new(StubParameterResolver))
+            .timer_manager(Arc::new(MockTimerManager::default()))
+            .storage_service(Arc::new(StubStorageService))
+            .app_icon_paths(HashMap::new())
+            .model_service(Arc::new(StubModelService))
+            .notify_callback(|_, _| {})
+            .hide_window_callback(|| {})
+            .show_window_callback(|| {})
+            .is_window_visible_callback(|| false)
+            .set_window_position_callback(|_, _| {})
+            .build()
+            .expect("测试 HostApi 构建失败");
+
+        api.unregister_plugin_callbacks("plugin.one");
+        api.unregister_plugin_callbacks("plugin.one");
+
+        let expected = vec!["plugin.one:".to_string(), "plugin.one:".to_string()];
+        assert_eq!(hotkey.prefixes(), expected);
+        assert_eq!(installation.prefixes(), expected);
+        assert_eq!(focus.prefixes(), expected);
+    }
+}

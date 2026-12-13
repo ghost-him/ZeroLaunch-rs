@@ -11,6 +11,17 @@ pub fn is_raster_icon(data: &[u8]) -> bool {
     infer::is_image(data)
 }
 
+/// 按指定 MIME 编码为 data URL。
+/// 参数：mime - 内容类型（调用方已知，如按扩展名推断）；data - 字节数据。
+/// 返回：data URL 字符串。
+pub fn to_data_url_with_mime(mime: &str, data: &[u8]) -> String {
+    format!(
+        "data:{};base64,{}",
+        mime,
+        base64::engine::general_purpose::STANDARD.encode(data)
+    )
+}
+
 /// 将图片字节编码为 data URL。
 /// 参数：data - 图片字节数据。
 /// 返回：data URL 字符串；空数据返回空字符串；无法识别为位图时按 PNG 标注。
@@ -22,11 +33,7 @@ pub fn to_data_url(data: &[u8]) -> String {
         .filter(|kind| kind.matcher_type() == MatcherType::Image)
         .map(|kind| kind.mime_type())
         .unwrap_or("image/png");
-    format!(
-        "data:{};base64,{}",
-        mime,
-        base64::engine::general_purpose::STANDARD.encode(data)
-    )
+    to_data_url_with_mime(mime, data)
 }
 
 #[cfg(test)]

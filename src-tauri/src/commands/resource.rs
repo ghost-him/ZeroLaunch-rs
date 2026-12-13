@@ -1,6 +1,5 @@
 use crate::commands::bridge_error::{BridgeError, WithTraceId};
 use crate::state::app_state::AppState;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -29,7 +28,7 @@ pub async fn resource_get(
         .resource_get(&resource_id)
         .await
         .with_trace_id(&trace_id)?;
-    Ok(to_data_url(&data, &resource_id))
+    Ok(resource_data_url(&data, &resource_id))
 }
 
 /// 上传资源文件，返回存储标识符。
@@ -48,11 +47,9 @@ pub async fn resource_upload(
         .with_trace_id(&trace_id)
 }
 
-/// 将字节数据转为 base64 data URL。
-fn to_data_url(data: &[u8], resource_id: &str) -> String {
-    let mime = mime_type(resource_id);
-    let b64 = STANDARD.encode(data);
-    format!("data:{};base64,{}", mime, b64)
+/// 按资源扩展名推断 MIME 并编码为 data URL（支持 SVG 等非位图资源）。
+fn resource_data_url(data: &[u8], resource_id: &str) -> String {
+    crate::utils::data_url::to_data_url_with_mime(mime_type(resource_id), data)
 }
 
 /// 根据扩展名推断 MIME 类型。

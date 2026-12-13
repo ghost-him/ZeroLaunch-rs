@@ -1,7 +1,7 @@
 ---
 description: 内置插件注册时序 — Phase A inventory 注册全部 Configurable，Phase B 加载持久化配置后按 is_enabled 注册触发插件，再统一 init
 condition: "Phase A|Phase B|load_from_storage|init_plugin_system|init_builtins|启动时序|注册时序"
-scope: "tool:read(src-tauri/src/bootstrap.rs), tool:edit(src-tauri/src/bootstrap.rs), tool:write(src-tauri/src/bootstrap.rs), tool:read(src-tauri/src/plugin_framework/session_dispatcher.rs), tool:edit(src-tauri/src/plugin_framework/session_dispatcher.rs), tool:write(src-tauri/src/plugin_framework/session_dispatcher.rs), tool:read(src-tauri/src/core/config/manager.rs), tool:edit(src-tauri/src/core/config/manager.rs), tool:write(src-tauri/src/core/config/manager.rs), tool:read(src-tauri/src/builtin_plugin/**), tool:edit(src-tauri/src/builtin_plugin/**), tool:write(src-tauri/src/builtin_plugin/**)"
+scope: "tool:read(src-tauri/src/bootstrap.rs), tool:edit(src-tauri/src/bootstrap.rs), tool:write(src-tauri/src/bootstrap.rs), tool:read(src-tauri/src/plugin_framework/session_dispatcher/**), tool:edit(src-tauri/src/plugin_framework/session_dispatcher/**), tool:write(src-tauri/src/plugin_framework/session_dispatcher/**), tool:read(src-tauri/src/core/config/manager.rs), tool:edit(src-tauri/src/core/config/manager.rs), tool:write(src-tauri/src/core/config/manager.rs), tool:read(src-tauri/src/builtin_plugin/**), tool:edit(src-tauri/src/builtin_plugin/**), tool:write(src-tauri/src/builtin_plugin/**)"
 ---
 
 # 内置插件注册时序（bootstrap）

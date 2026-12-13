@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "crates/plugin-api/src/services/**, crates/plugin-api/src/host/**, crates/platform-windows/src/**, src-tauri/src/sdk.rs"
+globs: "crates/plugin-api/src/services/**, crates/plugin-api/src/host/**, crates/platform-windows/src/**, src-tauri/src/sdk.rs, src-tauri/src/plugin_framework/host_handler.rs"
 description: "推送式回调模式 — register_callback 注册，DashMap 存储，start/stop_watching 管理生命周期，全局启停保留在 HostApi"
 ---
 
@@ -19,4 +19,5 @@ description: "推送式回调模式 — register_callback 注册，DashMap 存�
 - **正确**：通过 `start_watching()` / `stop_watching()` 管理生命周期
 - **正确**：回调注册/注销可以通过 `PluginHandle` 暴露，插件通过句柄注册自己的回调
 - **正确**：`PluginHost` 宿主实现（`HostApi`）在回调注册方法内部用插件传入的 `plugin_id` 前缀化 callback ID（`"{plugin_id}:{id}"`），避免不同插件间的 ID 冲突
+- **正确**：每个推送型服务 trait 必须提供 `unregister_callbacks_with_prefix(prefix)`，实现按前缀 `retain` 原地删除；宿主插件卸载路径只经这一入口回收，**禁止** 另存一份归属清单做补偿同步
 - **全局生命周期管理**（`start_listening`、`stop_listening`、`start_watching`、`stop_watching`）保留在 `HostApi` 上，插件只能注册/注销自己的回调，不能启停全局服务

@@ -141,7 +141,8 @@ impl HostStorage {
 
     /// 按修改时间淘汰目录内最旧文件，使文件数不超过 max_entries。
     /// 参数：area - 作用域；rel_dir - 相对目录；max_entries - 保留条数上限。
-    /// 返回：Ok(())；目录不存在视为已满足，遍历或删除失败返回 IO 错误。
+    /// 返回：Ok(())；目录不存在视为已满足，仅遍历失败返回 IO 错误。
+    /// 说明：单个文件删除失败不中断清理，残留条目由下次清理继续处理。
     pub fn prune_by_mtime(
         &self,
         area: StorageArea,

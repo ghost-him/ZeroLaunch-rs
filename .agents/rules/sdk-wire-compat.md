@@ -13,8 +13,8 @@ description: "host↔plugin 载荷前向兼容契约 — 改 plugin-api 载荷�
 # host ↔ plugin 载荷前向兼容契约
 
 `crates/plugin-api` 的类型是**已发布 SDK**（第三方插件按版本依赖），同一份 JSON 载荷由宿主与插件双方的
-`serde` 读写。给这些类型"顺手加一个变体"或"体贴地放进默认值"，就会让旧插件在 `host/model.list` 这类
-RPC 上**整表反序列化失败**——历史上 `ChatCapability::Tools` 正是这样切断 ai-search 的语义增强。
+`serde` 读写。给这些类型"顺手加一个变体"或"体贴地放进默认值"，会让旧插件在 `host/model.list` 这类
+RPC 上**整表反序列化失败**，同时切断该能力在所有下游（含语义增强）的可用性。
 
 ## 强制规则
 

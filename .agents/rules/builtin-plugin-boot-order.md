@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "src-tauri/src/bootstrap.rs, src-tauri/src/plugin_framework/session_dispatcher.rs, src-tauri/src/core/config/manager.rs, src-tauri/src/builtin_plugin/**"
+globs: "src-tauri/src/bootstrap.rs, src-tauri/src/plugin_framework/session_dispatcher/**, src-tauri/src/core/config/manager.rs, src-tauri/src/builtin_plugin/**"
 description: "内置插件注册时序 — Phase A inventory 注册全部 Configurable，Phase B 加载持久化配置后按 is_enabled 注册触发插件，再统一 init"
 ---
 

@@ -41,13 +41,13 @@ logging.rs          → 日志初始化
 | 后端 Bridge 命令    | `src-tauri/src/commands/bridge.rs`                                 |
 | 后端 Config 命令    | `src-tauri/src/commands/config_file.rs`                            |
 | 后端类型定义        | `src-tauri/src/plugin_framework/mod.rs` (re-export)               |
-| SessionDispatcher   | `src-tauri/src/plugin_framework/session_dispatcher.rs`          |
+| SessionDispatcher   | `src-tauri/src/plugin_framework/session_dispatcher/`（mod/routing/execution/session/cache） |
 | 会话投影类型        | `src-tauri/src/plugin_framework/session_state.rs`               |
 | ConfigManager       | `src-tauri/src/core/config/manager.rs`                             |
 | HostApi + Builder   | `src-tauri/src/sdk.rs`                                             |
 | 内置组件注册表      | `src-tauri/src/plugin_framework/builtin_registry.rs`              |
 | Plugin Inspector    | `src-tauri/src/plugin_framework/inspector.rs`（始终编译，无 cargo feature） |
-| 插件市场            | `src-tauri/src/plugin_market/mod.rs` + `src-tauri/src/commands/plugin_market.rs` |
+| 插件市场            | `src-tauri/src/plugin_market/service.rs` + `src-tauri/src/commands/plugin_market.rs` |
 | PluginHostManager   | `crates/plugin-host/src/manager.rs`                                |
 | 第三方插件加载器    | `src-tauri/src/plugin_framework/manager.rs`                       |
 | CLI HTTP 服务器     | `src-tauri/src/cli_server/server.rs`                               |
@@ -136,13 +136,14 @@ ZeroLaunch-rs/                          ← Cargo workspace 根
 
 | 目录 | 职责 | 可引用 | 禁止 |
 |------|------|--------|------|
-| `sdk.rs` | re-export 桥（类型本体在 plugin-api / platform-windows） | 无外部依赖 | 引用 core/、builtin_plugin/、plugin_framework/ |
-| `core/` | 业务核心：ConfigManager、Configurable trait、类型定义 | sdk.rs | 引用 builtin_plugin/、plugin_framework/ |
+| `sdk.rs` | re-export 桥（类型本体在 plugin-api / platform-windows） | `utils/` | 引用 core/、builtin_plugin/、plugin_framework/ |
+| `core/` | 业务核心：ConfigManager、Configurable trait、类型定义 | sdk.rs、utils/ | 引用 builtin_plugin/、plugin_framework/、commands/ |
 | `builtin_plugin/` | 内置插件实现：DataSource、Executor、SearchEngine 等 | sdk.rs、core/ | 引用 plugin_framework/ |
-| `plugin_framework/` | 插件框架：SessionDispatcher、Registry、PluginManager | sdk.rs、core/、builtin_plugin/ | 被其他层反向引用 |
+| `plugin_framework/` | 插件框架：SessionDispatcher、Registry、PluginManager | sdk.rs、core/、builtin_plugin/（仅 config/executor 声明） | 被其他层反向引用 |
 | `tray/` | 系统托盘管理 | state/ | 包含业务逻辑 |
 | `updater/` | 版本更新检查：读 GitHub Releases 最新 tag、托盘文案、启动自检 | state/、sdk/ | 下载/安装安装包 |
 | `window/` | 窗口位置工具函数 | 无外部依赖 | 包含业务逻辑 |
+| `plugin_market/` | 插件市场：仓库发现、发布解析、安装/预检编排与暂存 | core/、plugin_framework/、sdk.rs | 承担 IPC 参数解包与错误映射（归 commands/） |
 | `commands/` | IPC 命令：薄代理层，仅委托 | 全部 | 包含业务逻辑 |
 | `state/` | AppState 定义 | core/、plugin_framework/ | 包含业务方法 |
 | `test_support/` | `#[cfg(test)]` 测试桩：plugin-api 服务 trait 全桩 + `mock_platform_services()` / `MockPluginHost` / `mock_plugin_handle()` | plugin-api 全部公开类型 | 进入发布产物（仅 cfg(test)）、包含业务逻辑 |
@@ -154,6 +155,7 @@ ZeroLaunch-rs/                          ← Cargo workspace 根
 ```
 core/
 ├── agent/               ← AI 助手：说明书（schema + 译文）、只读工具、最小工具循环
+│   ├── context.rs       ← 设置检索、触发段投影与历史裁剪
 │   ├── settings.rs      ← 助手配置 id + 强类型设置（配置组件引用）
 │   ├── manual.rs        ← 说明书构建与确定性检索
 │   ├── prompt.rs        ← 系统提示词
@@ -163,6 +165,7 @@ core/
 │   │   └── open_issue.rs    ← issue 模板渲染与预填链接打开
 │   └── mod.rs           ← 工具循环 + 引用解析
 ├── cli_token.rs          ← CLI token 管理
+├── resource.rs           ← 宿主内置图标资源表（AppResourceService）
 ├── config/              ← 配置系统
 │   ├── manager.rs       ← ConfigManager 主调度器
 │   ├── store.rs         ← ConfigStore（JSON 持久化）
@@ -200,7 +203,7 @@ plugin_framework/
 ├── inspector.rs          ← Plugin Inspector 调试面板（始终编译，录制开关由 is_debug_mode 运行时控制）
 ├── candidate_filter.rs   ← 排除规则过滤（采集末端对全部数据源与插件候选统一生效）
 ├── plugin_wake_executor.rs ← 沉浸式插件面板候选的确认执行器（经 ExecutorRegistry 解析，执行即唤醒面板）
-├── session_dispatcher.rs ← 会话调度（横切：路由/确认/代际/事件推送）
+├── session_dispatcher/   ← 会话调度（mod/routing/execution/session/cache/tests 子模块）
 ├── session_state.rs      ← 会话投影类型（SessionOwner/HostView/PluginView/InputMatch/SessionStateEvent）
 ├── candidate_pipeline.rs ← 候选项采集管道
 ├── search_pipeline.rs    ← 搜索排序管道

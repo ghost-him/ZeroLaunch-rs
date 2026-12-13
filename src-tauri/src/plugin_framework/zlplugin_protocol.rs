@@ -99,6 +99,10 @@ fn is_valid_plugin_id(id: &str) -> bool {
 }
 
 /// 根据文件扩展名确定 MIME 类型。
+///
+/// 这里刻意不用 `infer`：`infer` 按内容嗅探，只能识别部分文本（html/xml/shellscript），
+/// 无法产出 `text/javascript` / `text/css` / `application/json`，而插件 ESM/CSS/JSON 资源
+/// 必须按 URL 扩展名给出确定类型；对未知扩展名回退 `application/octet-stream` 更安全。
 fn mime_from_extension(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
         Some("mjs") | Some("js") => "text/javascript",
@@ -107,7 +111,7 @@ fn mime_from_extension(path: &Path) -> &'static str {
         Some("json") => "application/json",
         Some("png") => "image/png",
         Some("svg") => "image/svg+xml",
-        Some("ico") => "image/x-icon",
+        Some("ico") => "image/vnd.microsoft.icon",
         Some("woff") | Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
     }

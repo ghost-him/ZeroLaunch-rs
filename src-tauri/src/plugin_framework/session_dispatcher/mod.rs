@@ -27,8 +27,8 @@ use tracing::{debug, error, info, warn};
 use zerolaunch_plugin_api::config::ComponentType;
 use zerolaunch_plugin_api::services::ParameterSnapshot;
 use zerolaunch_plugin_api::{
-    CachedCandidateData, CandidateId, Plugin, PluginContext, PluginKind, PluginMetadata,
-    QueryResponse,
+    ActionExecutor, CachedCandidateData, CandidateId, Plugin, PluginContext, PluginKind,
+    PluginMetadata, QueryResponse,
 };
 
 use super::candidate_pipeline::CandidatePipeline;
@@ -177,10 +177,6 @@ pub struct CandidateExcludeOptions {
     pub keyword: String,
 }
 
-/// 推导「按目录隐藏」的规则值：路径类候选取其所在目录，非路径类候选没有文件夹语义。
-///
-/// 仅限本文件内使用。所在目录为盘符根（如 `C:\`）时返回 None ——
-/// 屏蔽整个盘符超出「隐藏这条结果所在文件夹」的意图，前端据此关闭该选项。
 /// 确认请求 —— 两条确认路径的显式建模（命令层构造，Dispatcher 消费，统一经 bridge_confirm 通道）：
 /// - `Candidate`：宿主确认（默认搜索：列表/行内参数/参数面板执行；插件面板内执行默认动作），全程类型化；
 /// - `PluginAction`：插件面板动作（面板按键契约 Custom / GotoPanel），载荷为插件自由 JSON
@@ -349,7 +345,7 @@ impl SessionDispatcher {
     // ==================== 注册与装配 ====================
 
     /// 注册一个执行器；注册冲突（目标类型/动作被占用）时拒绝并记录错误，不 panic。
-    pub fn register_executor(&self, executor: Arc<dyn zerolaunch_plugin_api::ActionExecutor>) {
+    pub fn register_executor(&self, executor: Arc<dyn ActionExecutor>) {
         if let Err(e) = self.executor_registry.write().register(executor) {
             error!("执行器注册被拒绝（目标类型/动作冲突）: {}", e);
         }

@@ -42,15 +42,12 @@ impl SessionDispatcher {
     }
 
     /// 获取所有缓存的候选项克隆。
-    pub fn get_cached_candidates(&self) -> Vec<zerolaunch_plugin_api::SearchCandidate> {
+    pub fn get_cached_candidates(&self) -> Vec<SearchCandidate> {
         self.cached_candidates.read().get_candidates().to_vec()
     }
 
     /// 根据 ID 获取单个缓存的候选项。
-    pub fn get_cached_candidate_by_id(
-        &self,
-        id: CandidateId,
-    ) -> Option<zerolaunch_plugin_api::SearchCandidate> {
+    pub fn get_cached_candidate_by_id(&self, id: CandidateId) -> Option<SearchCandidate> {
         self.cached_candidates.read().get_candidate(id).cloned()
     }
 
@@ -60,7 +57,7 @@ impl SessionDispatcher {
     }
 
     /// 获取候选项的快照（计数 + 数据），单次锁获取保证一致性。
-    pub fn get_candidates_snapshot(&self) -> (usize, Vec<zerolaunch_plugin_api::SearchCandidate>) {
+    pub fn get_candidates_snapshot(&self) -> (usize, Vec<SearchCandidate>) {
         let guard = self.cached_candidates.read();
         let candidates = guard.get_candidates();
         (candidates.len(), candidates.to_vec())

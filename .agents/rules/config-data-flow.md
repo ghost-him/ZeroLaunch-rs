@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "src-tauri/src/builtin_plugin/config/**, src-tauri/src/core/config/**, src-tauri/src/core/bias_rule.rs, src-tauri/src/bootstrap.rs, src-tauri/src/plugin_framework/session_dispatcher.rs, src-tauri/src/plugin_framework/candidate_pipeline.rs, src-tauri/src/plugin_framework/executor_registry.rs, crates/plugin-api/src/services/**, src-ui/bridge/contract.ts"
+globs: "src-tauri/src/builtin_plugin/config/**, src-tauri/src/core/config/**, src-tauri/src/core/bias_rule.rs, src-tauri/src/bootstrap.rs, src-tauri/src/plugin_framework/session_dispatcher/**, src-tauri/src/plugin_framework/candidate_pipeline.rs, src-tauri/src/plugin_framework/executor_registry.rs, crates/plugin-api/src/services/**, src-ui/bridge/contract.ts"
 description: "配置数据流分层规范 — 运行时类型、存储类型、转换函数的三层职责分离"
 ---
 

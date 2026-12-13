@@ -3,6 +3,7 @@
 //! 查询与图标总览页都只读图标缓存并立即返回，缺失项交给同一套后台补齐
 //! （去重与限流在 `sdk::spawn_backfill`），补齐后经本模块逐条推送事件。
 
+use crate::sdk::spawn_backfill;
 use crate::utils::data_url::to_data_url;
 use serde::Serialize;
 use std::sync::Arc;
@@ -40,7 +41,7 @@ pub(crate) fn schedule_icon_backfill(
     if requests.is_empty() {
         return;
     }
-    crate::sdk::spawn_backfill(
+    spawn_backfill(
         core_handle,
         requests,
         Arc::new(move |id, data| {

@@ -74,7 +74,7 @@ impl IconCacheService {
         for key in keys {
             let dir = cache_dir.clone();
             let key_clone = key.clone();
-            handles.push(tokio::spawn(async move {
+            handles.push(tauri::async_runtime::spawn(async move {
                 let data = tokio::fs::read(Path::new(&dir).join(&key_clone)).await.ok();
                 (key, data)
             }));

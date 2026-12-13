@@ -31,8 +31,8 @@ use zerolaunch_plugin_api::services::IconRequest;
 
 // Re-export from plugin-api
 pub use zerolaunch_plugin_api::host::{
-    build_cache_path, build_resource_path, CacheLevel, HostApiBuildError, HostApiError, OpenTarget,
-    PluginHandle, PluginHost, PluginSdkConfig,
+    build_cache_domain_path, build_cache_path, build_resource_path, CacheLevel, HostApiBuildError,
+    HostApiError, OpenTarget, PluginHandle, PluginHost, PluginSdkConfig,
 };
 
 /// 宿主（进程内唯一执行节点）。
@@ -893,20 +893,20 @@ impl PluginHost for HostApi {
             .platform
             .path_resolver
             .resolve_path(KnownPath::AppCacheDir)?;
-        let domain_dir = std::path::Path::new(&cache_root)
-            .join(plugin_id)
-            .join(domain);
-        let domain_dir_display = domain_dir.to_string_lossy().to_string();
-        tauri::async_runtime::spawn_blocking(move || prune_by_mtime(&domain_dir, max_entries))
-            .await
-            .map_err(|e| HostApiError::StorageOperationFailed {
-                file: domain_dir_display.clone(),
-                reason: format!("清理缓存任务失败: {}", e),
-            })?
-            .map_err(|e| HostApiError::StorageOperationFailed {
-                file: domain_dir_display,
-                reason: format!("清理缓存失败: {}", e),
-            })
+        let domain_dir = build_cache_domain_path(&cache_root, plugin_id, domain)?;
+        let domain_dir_display = domain_dir.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            prune_by_mtime(std::path::Path::new(&domain_dir), max_entries)
+        })
+        .await
+        .map_err(|e| HostApiError::StorageOperationFailed {
+            file: domain_dir_display.clone(),
+            reason: format!("清理缓存任务失败: {}", e),
+        })?
+        .map_err(|e| HostApiError::StorageOperationFailed {
+            file: domain_dir_display,
+            reason: format!("清理缓存失败: {}", e),
+        })
     }
 
     // ===== 推送式回调注册（插件作用域） =====
@@ -1161,18 +1161,9 @@ mod tests {
         StubInstallationMonitor, StubModelService, StubParameterResolver, StubStorageService,
     };
 
-    /// 宿主按 `{plugin_id}:` 前缀向按键/安装/焦点三个服务回收回调，重复调用幂等。
-    #[test]
-    fn unregister_plugin_callbacks_uses_plugin_prefix() {
-        let hotkey = Arc::new(StubHotkeyManager::default());
-        let installation = Arc::new(StubInstallationMonitor::default());
-        let focus = Arc::new(StubFocusMonitor::default());
-        let mut platform = mock_platform_services();
-        platform.hotkey_manager = hotkey.clone();
-        platform.installation_monitor = installation.clone();
-        platform.focus_monitor = focus.clone();
-
-        let api = HostApi::builder("mock_icons".to_string())
+    /// 用测试桩构建宿主实例，可注入自定义平台服务。
+    fn test_host_api(platform: crate::sdk::PlatformServices) -> HostApi {
+        HostApi::builder("mock_icons".to_string())
             .platform(platform)
             .parameter_resolver(Arc::new(StubParameterResolver))
             .timer_manager(Arc::new(MockTimerManager::default()))
@@ -1185,7 +1176,21 @@ mod tests {
             .is_window_visible_callback(|| false)
             .set_window_position_callback(|_, _| {})
             .build()
-            .expect("测试 HostApi 构建失败");
+            .expect("测试 HostApi 构建失败")
+    }
+
+    /// 宿主按 `{plugin_id}:` 前缀向按键/安装/焦点三个服务回收回调，重复调用幂等。
+    #[test]
+    fn unregister_plugin_callbacks_uses_plugin_prefix() {
+        let hotkey = Arc::new(StubHotkeyManager::default());
+        let installation = Arc::new(StubInstallationMonitor::default());
+        let focus = Arc::new(StubFocusMonitor::default());
+        let mut platform = mock_platform_services();
+        platform.hotkey_manager = hotkey.clone();
+        platform.installation_monitor = installation.clone();
+        platform.focus_monitor = focus.clone();
+
+        let api = test_host_api(platform);
 
         api.unregister_plugin_callbacks("plugin.one");
         api.unregister_plugin_callbacks("plugin.one");
@@ -1194,5 +1199,16 @@ mod tests {
         assert_eq!(hotkey.prefixes(), expected);
         assert_eq!(installation.prefixes(), expected);
         assert_eq!(focus.prefixes(), expected);
+    }
+
+    /// 缓存清理必须走与读写相同的路径校验，越界 domain 直接拒绝。
+    #[tokio::test]
+    async fn cache_cleanup_rejects_traversal_domain() {
+        let api = test_host_api(mock_platform_services());
+        let err = api
+            .cache_cleanup("plugin.one", "../../..", 10)
+            .await
+            .expect_err("越界 domain 应被拒绝");
+        assert!(matches!(err, HostApiError::PathTraversalRejected { .. }));
     }
 }

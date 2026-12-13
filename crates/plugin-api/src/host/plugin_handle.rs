@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use parking_lot::RwLock;
 
+use crate::host::path::{is_single_component, join_within};
 use crate::host::plugin_host::PluginHost;
 use crate::host::{CacheLevel, HostApiError, OpenTarget, PluginSdkConfig};
 use crate::platform::capabilities::PlatformCapabilities;
@@ -422,61 +423,53 @@ impl PluginHandle {
     }
 }
 
-/// 构建资源存储路径，校验文件名防止路径遍历攻击。
-/// 使用 PathBuf 确保路径构建的安全性。
+/// 构建资源存储路径，校验插件 ID 与文件名防止路径遍历攻击。
 /// 返回 Unix 风格路径（存储后端约定）。
 /// 供宿主实现 PluginHost 资源操作时使用。
 pub fn build_resource_path(
     plugin_id: &str,
     filename: Option<&str>,
 ) -> Result<String, HostApiError> {
-    let base = std::path::PathBuf::from_iter(["resources", plugin_id]);
-    let base_normalized = normalize_path(&base);
-
-    let mut path = base.clone();
-    if let Some(name) = filename {
-        // 拒绝空字符串以及 "." / ".." 字面量
-        if name.is_empty() || name == "." || name == ".." {
-            return Err(HostApiError::PathTraversalRejected {
-                path: name.to_string(),
-            });
-        }
-        path.push(name);
-        let normalized = normalize_path(&path);
-        // Path::starts_with 按组件边界匹配。因此 "resources/test" 不会错误地
-        // 作为 "resources/test_evil/..." 的前缀，无需追加尾部分隔符。
-        let is_valid = normalized == base_normalized || normalized.starts_with(&base_normalized);
-        if !is_valid {
-            return Err(HostApiError::PathTraversalRejected {
-                path: name.to_string(),
-            });
-        }
+    if !is_single_component(plugin_id) {
+        return Err(HostApiError::PathTraversalRejected {
+            path: plugin_id.to_string(),
+        });
     }
+    let base = std::path::PathBuf::from_iter(["resources", plugin_id]);
+    let path = match filename {
+        Some(name) => {
+            join_within(&base, name).ok_or_else(|| HostApiError::PathTraversalRejected {
+                path: name.to_string(),
+            })?
+        }
+        None => base,
+    };
     Ok(path.to_string_lossy().replace('\\', "/"))
 }
 
-/// 标准化路径，解析 `.` 和 `..` 组件。
-/// 纯内存操作，不访问文件系统。
-fn normalize_path(path: &std::path::Path) -> std::path::PathBuf {
-    let mut result = std::path::PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::ParentDir => {
-                result.pop();
-            }
-            std::path::Component::CurDir => {
-                // 跳过
-            }
-            other => {
-                result.push(other);
-            }
+/// 构建插件缓存域目录：`<cache_root>/<plugin_id>/<domain>`。
+/// 校验 plugin_id 与 domain 均为单段普通路径名，防止 `..`、分隔符或盘符越出缓存根。
+/// 供宿主缓存写入/读取/删除/清理统一取路径，清理不可绕过此校验。
+pub fn build_cache_domain_path(
+    cache_root: &str,
+    plugin_id: &str,
+    domain: &str,
+) -> Result<String, HostApiError> {
+    for segment in [plugin_id, domain] {
+        if !is_single_component(segment) {
+            return Err(HostApiError::PathTraversalRejected {
+                path: segment.to_string(),
+            });
         }
     }
-    result
+    let dir = std::path::Path::new(cache_root)
+        .join(plugin_id)
+        .join(domain);
+    Ok(dir.to_string_lossy().replace('\\', "/"))
 }
 
 /// 构建本地缓存文件路径：`<cache_root>/<plugin_id>/<domain>/<key>`。
-/// 校验 domain 与 key（拒绝空串、"."、".." 与路径穿越），策略同 build_resource_path。
+/// plugin_id 与 domain 经 build_cache_domain_path 校验；key 必须是安全相对路径。
 /// 缓存根目录为宿主 app data 下的 plugin-cache/，不经 StorageService。
 /// 供宿主实现 PluginHost 缓存操作时使用。
 pub fn build_cache_path(
@@ -485,53 +478,16 @@ pub fn build_cache_path(
     domain: &str,
     key: &str,
 ) -> Result<String, HostApiError> {
-    for segment in [domain, key] {
-        if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(HostApiError::PathTraversalRejected {
-                path: segment.to_string(),
-            });
-        }
-    }
-    let base = std::path::Path::new(cache_root)
-        .join(plugin_id)
-        .join(domain);
-    let base_normalized = normalize_path(&base);
-    let mut path = base;
-    path.push(key);
-    let normalized = normalize_path(&path);
-    if normalized != base_normalized && !normalized.starts_with(&base_normalized) {
-        return Err(HostApiError::PathTraversalRejected {
-            path: key.to_string(),
-        });
-    }
+    let base = std::path::PathBuf::from(build_cache_domain_path(cache_root, plugin_id, domain)?);
+    let path = join_within(&base, key).ok_or_else(|| HostApiError::PathTraversalRejected {
+        path: key.to_string(),
+    })?;
     Ok(path.to_string_lossy().replace('\\', "/"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn normalize_path_removes_cur_dir() {
-        let input = std::path::Path::new("a/./b/./c");
-        let result = normalize_path(input);
-        assert_eq!(result, std::path::PathBuf::from("a/b/c"));
-    }
-
-    #[test]
-    fn normalize_path_resolves_parent_dir() {
-        let input = std::path::Path::new("a/b/../c");
-        let result = normalize_path(input);
-        assert_eq!(result, std::path::PathBuf::from("a/c"));
-    }
-
-    #[test]
-    fn normalize_path_handles_leading_dotdot() {
-        let input = std::path::Path::new("../../../etc/passwd");
-        let result = normalize_path(input);
-        // 前导 .. pop 空栈，最终只剩下 etc/passwd
-        assert_eq!(result, std::path::PathBuf::from("etc/passwd"));
-    }
 
     #[test]
     fn build_resource_path_rejects_parent_dir_traversal() {
@@ -614,6 +570,41 @@ mod tests {
     }
 
     #[test]
+    fn build_cache_domain_path_accepts_valid_segments() {
+        let path = build_cache_domain_path("C:/mock/zl-cache", "test-plugin", "model-embedding")
+            .expect("合法缓存域应通过");
+        assert_eq!(path, "C:/mock/zl-cache/test-plugin/model-embedding");
+    }
+
+    #[test]
+    fn build_cache_domain_path_rejects_traversal() {
+        for (plugin_id, domain) in [
+            ("test-plugin", ".."),
+            ("test-plugin", "."),
+            ("test-plugin", ""),
+            ("test-plugin", "../.."),
+            ("test-plugin", "images/../../x"),
+            ("test-plugin", "/etc"),
+            ("..", "images"),
+            ("../other", "images"),
+            ("a/b", "images"),
+            ("", "images"),
+        ] {
+            assert!(
+                build_cache_domain_path("C:/mock/zl-cache", plugin_id, domain).is_err(),
+                "应拒绝 plugin_id={plugin_id:?} domain={domain:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn build_cache_domain_path_rejects_drive_prefix() {
+        assert!(build_cache_domain_path("C:/mock/zl-cache", "test-plugin", "C:\\evil").is_err());
+        assert!(build_cache_domain_path("C:/mock/zl-cache", "D:", "images").is_err());
+    }
+
+    #[test]
     fn build_resource_path_accepts_none_filename() {
         let result = build_resource_path("test-plugin", None);
         assert!(result.is_ok());
@@ -630,17 +621,17 @@ mod tests {
         ));
     }
 
-    // ── starts_with 组件级匹配验证 ────────────────────────────
-
     #[test]
-    fn starts_with_component_boundary_prevents_false_prefix_match() {
-        // 验证 Path::starts_with 按组件边界匹配：
-        // "resources/test" 不是 "resources/test_evil/..." 的前缀。
-        // 这意味着 build_resource_path 不需要尾部分隔符来防止误匹配。
-        let base = std::path::Path::new("resources/test");
-        let evil = std::path::Path::new("resources/test_evil/secret.txt");
-        assert!(!evil.starts_with(base));
+    fn build_resource_path_rejects_plugin_id_traversal() {
+        for plugin_id in ["", "..", "../evil", "a/b", "a/"] {
+            assert!(
+                build_resource_path(plugin_id, Some("icon.png")).is_err(),
+                "{plugin_id}"
+            );
+        }
     }
+
+    // ── starts_with 组件级匹配验证 ────────────────────────────
 
     #[test]
     fn build_resource_path_rejects_same_prefix_traversal() {
@@ -671,26 +662,5 @@ mod tests {
         assert!(result.is_ok());
         let path = result.unwrap();
         assert_eq!(path, "resources/test/subdir/file.png");
-    }
-
-    #[test]
-    fn pathbuf_push_empty_is_functionally_noop() {
-        // 验证 PathBuf::push("") 在 Eq 和 starts_with 语义上是空操作。
-        // 这确认了 build_resource_path 不需要它来提高安全性。
-        let mut with_trailing = std::path::PathBuf::from("resources/test");
-        with_trailing.push("");
-        let without_trailing = std::path::PathBuf::from("resources/test");
-
-        // Eq: 认为相等
-        assert_eq!(with_trailing, without_trailing);
-
-        // starts_with: 行为一致
-        let child = std::path::Path::new("resources/test/icon.png");
-        assert!(child.starts_with(&with_trailing));
-        assert!(child.starts_with(&without_trailing));
-
-        let unrelated = std::path::Path::new("resources/test_evil/secret.txt");
-        assert!(!unrelated.starts_with(&with_trailing));
-        assert!(!unrelated.starts_with(&without_trailing));
     }
 }

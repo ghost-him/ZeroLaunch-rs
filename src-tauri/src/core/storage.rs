@@ -8,8 +8,9 @@ use crate::utils::atomic_file::write_atomic;
 use crate::utils::file_prune::prune_by_mtime;
 use async_trait::async_trait;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use tracing::debug;
+use zerolaunch_plugin_api::host::path::join_within;
 use zerolaunch_plugin_api::services::storage::{StorageError, StorageService};
 
 /// 宿主文件作用域 —— 决定相对路径挂在哪个根目录下。
@@ -68,19 +69,7 @@ impl HostStorage {
     /// 参数：area - 作用域；rel - 相对路径（可含子目录）。
     /// 返回：绝对路径；空路径、绝对路径、盘符或 `..` 越界时返回 InvalidInput 错误。
     pub fn resolve(&self, area: StorageArea, rel: &str) -> io::Result<PathBuf> {
-        if rel.is_empty() {
-            return Err(invalid_path(rel));
-        }
-        let mut path = self.root(area).to_path_buf();
-        for component in Path::new(rel).components() {
-            match component {
-                Component::Normal(part) => path.push(part),
-                // `.` 无意义，直接忽略
-                Component::CurDir => {}
-                _ => return Err(invalid_path(rel)),
-            }
-        }
-        Ok(path)
+        join_within(self.root(area), rel).ok_or_else(|| invalid_path(rel))
     }
 
     /// 读取文本文件；文件不存在返回 Ok(None)。

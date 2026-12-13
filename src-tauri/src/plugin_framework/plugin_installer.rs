@@ -4,12 +4,13 @@
 //! 安装目录安全性验证。安装目录枚举由 plugin-host 提供（安装事实的唯一权威）。
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use tracing::debug;
 use walkdir::WalkDir;
+use zerolaunch_plugin_api::host::path::join_within;
 use zerolaunch_plugin_protocol::manifest::PLUGIN_ID_RE;
 use zerolaunch_plugin_protocol::Manifest;
 
@@ -67,29 +68,21 @@ impl PluginInstaller {
                 continue;
             }
 
-            let normalized = std::path::Path::new(relative);
-            if normalized.is_absolute() {
-                return Err(InstallError::Manifest("absolute path in zip".into()));
-            }
-            for c in normalized.components() {
-                if matches!(c, std::path::Component::ParentDir) {
-                    return Err(InstallError::Manifest("parent-dir traversal in zip".into()));
+            let out_path = match join_within(&target_dir, relative) {
+                Some(path) => path,
+                None if Path::new(relative)
+                    .components()
+                    .all(|c| matches!(c, Component::CurDir)) =>
+                {
+                    // `./` 之类的纯当前目录条目：无实际内容，跳过而非中断安装
+                    continue;
                 }
-            }
-            // Windows 盘符前缀（`C:evil`）：非绝对但 join 语义会替换整个 base 盘符，
-            // 拒绝含 Prefix/RootDir 的条目防止写出目标盘任意相对位置。
-            for c in normalized.components() {
-                if matches!(
-                    c,
-                    std::path::Component::Prefix(_)
-                        | std::path::Component::RootDir
-                        | std::path::Component::ParentDir
-                ) {
-                    return Err(InstallError::Manifest("drive-prefix path in zip".into()));
+                None => {
+                    return Err(InstallError::Manifest(format!(
+                        "unsafe path in zip: {relative}"
+                    )));
                 }
-            }
-
-            let out_path = target_dir.join(relative);
+            };
             if let Some(parent) = out_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -363,6 +356,47 @@ provides = ["data_source"]
             "unexpected error: {}",
             err
         );
+    }
+
+    #[test]
+    fn install_from_zip_rejects_parent_dir_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("evil.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("manifest.toml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(SAMPLE_MANIFEST.as_bytes()).unwrap();
+        writer
+            .start_file("../evil.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"pwn").unwrap();
+        writer.finish().unwrap();
+
+        let installer = PluginInstaller::new(dir.path().join("plugins"));
+        let err = installer.install_from_zip(&zip_path).unwrap_err();
+        assert!(err.to_string().contains("unsafe path in zip"), "{err}");
+    }
+
+    #[test]
+    fn install_from_zip_skips_cur_dir_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("cur-dir.zip");
+        let file = File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("manifest.toml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(SAMPLE_MANIFEST.as_bytes()).unwrap();
+        writer
+            .add_directory("./", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.finish().unwrap();
+
+        let installer = PluginInstaller::new(dir.path().join("plugins"));
+        let target = installer.install_from_zip(&zip_path).unwrap();
+        assert!(target.join("manifest.toml").exists());
     }
 
     #[test]

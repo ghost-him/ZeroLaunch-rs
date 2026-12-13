@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
+use zerolaunch_plugin_api::host::path::{is_safe_relative_path, join_within};
 
 /// zlplugin:// 协议处理器。
 pub(crate) struct ZlpluginProtocolHandler {
@@ -30,12 +31,15 @@ impl ZlpluginProtocolHandler {
             return Err("invalid plugin id".into());
         }
 
-        if !path.starts_with("ui/") {
+        if !path.starts_with("ui/") || !is_safe_relative_path(&path) {
             return Err("access denied: only ui/ path allowed".into());
         }
 
         let plugin_dir = self.plugins_dir.join(&plugin_id);
-        let asset_path = plugin_dir.join(&path);
+        let asset_path = match join_within(&plugin_dir, &path) {
+            Some(path) => path,
+            None => return Err("access denied: path traversal detected".into()),
+        };
         // Canonicalize 防路径遍历
         let canonical = asset_path.canonicalize()?;
         let plugin_canonical = plugin_dir.canonicalize()?;
@@ -140,6 +144,15 @@ mod tests {
             parse_resource("https://zlplugin.localhost/com.example.hello/ui/panel.mjs?v=0.2.0&x=1"),
             Some(("com.example.hello".to_string(), "ui/panel.mjs".to_string()))
         );
+    }
+
+    #[test]
+    fn handle_rejects_traversal_path() {
+        let handler = ZlpluginProtocolHandler::new(PathBuf::from("C:/plugins"));
+        let err = handler
+            .handle("zlplugin://com.example.test/ui/%2e%2e/secret.txt")
+            .unwrap_err();
+        assert!(err.to_string().contains("access denied"), "{err}");
     }
 
     #[test]

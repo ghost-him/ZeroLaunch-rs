@@ -63,7 +63,7 @@ impl TimerManager for TokioTimerManager {
 
         let timers = self.timers.clone();
 
-        tokio::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             match mode {
                 TimerMode::OneShot => {
                     tokio::select! {

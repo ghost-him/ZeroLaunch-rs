@@ -196,7 +196,7 @@
       "empty": "暂无统计数据：在搜索中启动候选项后开始累计",
       "loadFailed": "统计数据加载失败：{message}",
       "exportTitle": "导出数据",
-      "exportHint": "将准确率统计保存为 JSON 文件",
+      "exportHint": "将准确率统计与逐条启动明细保存为 JSON 文件",
       "exportAction": "导出",
       "exportFilter": "JSON 文件",
       "exportSuccess": "统计已导出到 {path}",

@@ -196,7 +196,7 @@
       "empty": "暫無統計資料：在搜尋中啟動候選項後開始累計",
       "loadFailed": "統計資料載入失敗：{message}",
       "exportTitle": "匯出資料",
-      "exportHint": "將準確率統計儲存為 JSON 檔案",
+      "exportHint": "將準確率統計與逐條啟動明細儲存為 JSON 檔案",
       "exportAction": "匯出",
       "exportFilter": "JSON 檔案",
       "exportSuccess": "統計已匯出至 {path}",

@@ -9,25 +9,35 @@ use tracing::{debug, warn};
 /// 统计文件名 —— 与用户配置、组件运行态同目录，但独立成文件读写。
 const STATS_FILE_NAME: &str = "search_accuracy.json";
 
-/// 搜索准确率的落盘内容 —— 只保存总体计数与最近一次启动的候选项标识。
+/// 一次候选项成功启动的明细 —— 查询文本、候选项显示名与执行目标、是否列表首位。
 ///
-/// 仅由 `SearchAccuracyStats` 读写，反序列化自 `search_accuracy.json`。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct AccuracyRecord {
-    /// 候选项被成功启动的总次数（≥ 0）。
-    #[serde(rename = "total", default = "default_count")]
-    total: u64,
-    /// 其中「启动的是排序列表第 1 项」的次数（0 ≤ success ≤ total）。
-    #[serde(rename = "success", default = "default_count")]
-    success: u64,
-    /// 最近一次启动的候选项标识（执行目标原文）；None 表示尚无记录。
-    #[serde(rename = "lastIdentifier", default)]
-    last_identifier: Option<String>,
+/// 仅限 `search_accuracy` 模块内使用（落盘、导出与测试共用同一形状）；
+/// 聚合计数由明细派生，不单独存储。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AccuracyEntry {
+    /// 发起确认时输入栏中的查询文本（可为空串）。
+    #[serde(rename = "query", default)]
+    query: String,
+    /// 候选项显示名（用户在列表中看到的内容）。
+    #[serde(rename = "candidate", default)]
+    candidate: String,
+    /// 候选项执行目标原文（启动落点标识）。
+    #[serde(rename = "target", default)]
+    target: String,
+    /// 是否为用户列表第 1 项。
+    #[serde(rename = "isFirst", default)]
+    is_first: bool,
 }
 
-/// 计数缺省值：统计从 0 开始累计。
-fn default_count() -> u64 {
-    0
+/// 搜索准确率的落盘内容 —— 只保存逐条启动明细。
+///
+/// 仅由 `SearchAccuracyStats` 读写，反序列化自 `search_accuracy.json`；
+/// 总次数 / 首位命中次数 / 最近标识均由 `records` 派生。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct AccuracyRecord {
+    /// 按记录顺序排列的全部成功启动明细；缺失字段按空明细载入。
+    #[serde(rename = "records", default)]
+    records: Vec<AccuracyEntry>,
 }
 
 /// 搜索准确率快照 —— 下发前端的只读投影（跨 IPC 序列化，键名为 camelCase）。
@@ -47,13 +57,35 @@ pub struct SearchAccuracySnapshot {
     pub last_identifier: Option<String>,
 }
 
+/// 统计导出内容 —— 聚合快照 + 全量启动明细。
+///
+/// 仅由 `AccuracyRecord::to_export` 构造，供 `SearchAccuracyStats::export` 序列化；
+/// 聚合字段经 `flatten` 与 IPC 快照同形，不重复计算。
+#[derive(Serialize)]
+struct AccuracyExport<'a> {
+    /// 聚合计数与最近标识（复用 `SearchAccuracySnapshot` 投影）。
+    #[serde(flatten)]
+    snapshot: SearchAccuracySnapshot,
+    /// 按记录顺序排列的全部启动明细。
+    #[serde(rename = "records")]
+    records: &'a [AccuracyEntry],
+}
+
 impl AccuracyRecord {
-    /// 投影为 IPC 快照（本投影的唯一构造入口）。
+    /// 投影为 IPC 快照（本投影的唯一构造入口；聚合计数由明细派生）。
     fn to_snapshot(&self) -> SearchAccuracySnapshot {
         SearchAccuracySnapshot {
-            total: self.total,
-            success: self.success,
-            last_identifier: self.last_identifier.clone(),
+            total: self.records.len() as u64,
+            success: self.records.iter().filter(|entry| entry.is_first).count() as u64,
+            last_identifier: self.records.last().map(|entry| entry.target.clone()),
+        }
+    }
+
+    /// 投影为导出内容（同一快照 + 全量明细，导出格式的唯一构造入口）。
+    fn to_export(&self) -> AccuracyExport<'_> {
+        AccuracyExport {
+            snapshot: self.to_snapshot(),
+            records: &self.records,
         }
     }
 }
@@ -87,14 +119,15 @@ impl std::fmt::Display for SearchAccuracyExportError {
 
 impl std::error::Error for SearchAccuracyExportError {}
 
-/// 搜索准确率统计 —— 维护总体计数并原子落盘到独立文件。
+/// 搜索准确率统计 —— 维护逐条启动明细并原子落盘到独立文件。
 ///
 /// 由 bootstrap 构造并注入 SessionDispatcher：写入口只有 `record`
 /// （候选项执行成功后调用），读入口只有 `snapshot`（IPC 命令）。
+/// 聚合计数由明细派生，不单独存储。
 pub struct SearchAccuracyStats {
     /// 宿主文件服务（统计固定落在配置作用域的独立文件中）。
     storage: Arc<HostStorage>,
-    /// 内存计数，与文件内容保持一致；仅在载入与 `record` 时写入。
+    /// 内存明细，与文件内容保持一致；仅在载入与 `record` 时写入。
     record: Mutex<AccuracyRecord>,
 }
 
@@ -106,9 +139,10 @@ impl SearchAccuracyStats {
     pub fn load(storage: Arc<HostStorage>) -> Self {
         let path = storage.root(StorageArea::Config).join(STATS_FILE_NAME);
         let record = read_record(&storage);
+        let snapshot = record.to_snapshot();
         debug!(
             "搜索准确率统计已载入: {:?}, 启动 {} 次 / 首位命中 {} 次",
-            path, record.total, record.success
+            path, snapshot.total, snapshot.success
         );
         Self {
             storage,
@@ -118,39 +152,51 @@ impl SearchAccuracyStats {
 
     /// 记录一次候选项成功启动。
     ///
-    /// 参数：identifier - 候选项标识（执行目标原文）；is_first - 是否为排序列表第 1 项。
+    /// 参数：query - 发起确认时输入栏中的查询文本；candidate - 候选项显示名；
+    ///       target - 候选项执行目标原文；is_first - 是否为排序列表第 1 项。
     /// 返回：记录后的最新快照（供推送方广播实时统计）。
-    /// 说明：总次数必 +1，首位命中时成功次数 +1，并更新最近标识后原子落盘；
+    /// 说明：追加一条明细后原子落盘，聚合计数由明细派生；
     /// 落盘失败仅告警——统计可再累积，不影响执行结果。
-    pub fn record(&self, identifier: &str, is_first: bool) -> SearchAccuracySnapshot {
-        // 持锁落盘：保证文件内容与内存计数按记录顺序单调推进，避免并发写入旧快照。
+    pub fn record(
+        &self,
+        query: &str,
+        candidate: &str,
+        target: &str,
+        is_first: bool,
+    ) -> SearchAccuracySnapshot {
+        // 持锁落盘：保证文件内容与内存明细按记录顺序单调推进，避免并发写入旧快照。
         let mut record = self.record.lock();
-        record.total += 1;
-        if is_first {
-            record.success += 1;
-        }
-        record.last_identifier = Some(identifier.to_string());
+        record.records.push(AccuracyEntry {
+            query: query.to_string(),
+            candidate: candidate.to_string(),
+            target: target.to_string(),
+            is_first,
+        });
         self.save(&record);
         record.to_snapshot()
     }
 
     /// 读取统计快照（IPC 命令使用）。
-    /// 返回：当前计数与最近标识的投影。
+    /// 返回：由明细派生的计数与最近标识投影。
     pub fn snapshot(&self) -> SearchAccuracySnapshot {
         self.record.lock().to_snapshot()
     }
 
-    /// 将当前统计快照导出为 JSON 文件。
+    /// 将当前统计导出为 JSON 文件（聚合快照 + 全量明细）。
     /// 参数：dest - 目标文件路径（父目录不存在时自动创建，已存在时覆盖）。
     /// 返回：Ok(()) 或序列化/写入错误。
     pub fn export(&self, dest: &Path) -> Result<(), SearchAccuracyExportError> {
-        let content = serde_json::to_string_pretty(&self.snapshot())
-            .map_err(|e| SearchAccuracyExportError::Serialize(e.to_string()))?;
+        // 持锁序列化后立即释放；目标文件写入不持有统计锁。
+        let content = {
+            let record = self.record.lock();
+            serde_json::to_string_pretty(&record.to_export())
+                .map_err(|e| SearchAccuracyExportError::Serialize(e.to_string()))?
+        };
         write_atomic(dest, content.as_bytes())
             .map_err(|e| SearchAccuracyExportError::Write(e.to_string()))
     }
 
-    /// 原子写入当前计数；序列化或写入失败仅告警。
+    /// 原子写入当前明细；序列化或写入失败仅告警。
     fn save(&self, record: &AccuracyRecord) {
         let content = match serde_json::to_string_pretty(record) {
             Ok(content) => content,
@@ -168,10 +214,10 @@ impl SearchAccuracyStats {
     }
 }
 
-/// 读取统计文件；缺失、为空或解析失败时返回空计数。
+/// 读取统计文件；缺失、为空或解析失败时返回空明细。
 ///
 /// 参数：storage - 宿主文件服务（统计文件位于配置作用域）。
-/// 返回：归一化后的计数（success 不超过 total）。
+/// 返回：明细列表；聚合计数由明细派生，无需额外归一化。
 fn read_record(storage: &HostStorage) -> AccuracyRecord {
     let content = match storage.read_text(StorageArea::Config, STATS_FILE_NAME) {
         Ok(Some(content)) => content,
@@ -187,25 +233,16 @@ fn read_record(storage: &HostStorage) -> AccuracyRecord {
     if content.trim().is_empty() {
         return AccuracyRecord::default();
     }
-    let mut record: AccuracyRecord = match serde_json::from_str(&content) {
+    match serde_json::from_str(&content) {
         Ok(record) => record,
         Err(e) => {
             warn!(
                 "搜索准确率统计文件解析失败，按空统计启动: {}, 错误: {}",
                 STATS_FILE_NAME, e
             );
-            return AccuracyRecord::default();
+            AccuracyRecord::default()
         }
-    };
-    // 入口归一化：手工改坏的文件不得让准确率超过 100%。
-    if record.success > record.total {
-        warn!(
-            "搜索准确率统计非法（success {} > total {}），已截断",
-            record.success, record.total
-        );
-        record.success = record.total;
     }
-    record
 }
 
 #[cfg(test)]
@@ -227,9 +264,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
 
-        stats.record("C:/Apps/A.exe", true);
-        stats.record("C:/Apps/B.exe", false);
-        stats.record("C:/Apps/C.exe", true);
+        stats.record("q-a", "A", "C:/Apps/A.exe", true);
+        stats.record("q-b", "B", "C:/Apps/B.exe", false);
+        stats.record("q-c", "C", "C:/Apps/C.exe", true);
 
         let snapshot = stats.snapshot();
         assert_eq!(snapshot.total, 3);
@@ -254,34 +291,42 @@ mod tests {
         assert_eq!((corrupted.total, corrupted.success), (0, 0));
     }
 
-    /// 导出写出的 JSON 与统计文件同形（3 个内容：total / success / lastIdentifier）。
+    /// 导出写出聚合字段 + 按记录顺序排列的全量明细。
     #[test]
-    fn export_writes_snapshot_json() {
+    fn export_writes_snapshot_and_records_json() {
         let dir = tempfile::tempdir().unwrap();
         let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
-        stats.record("C:/Apps/A.exe", true);
+        stats.record("viv", "Vivaldi", "C:/Apps/Vivaldi.lnk", true);
+        stats.record("note", "Notepad", "C:/Apps/Notepad.exe", false);
 
         let dest = dir.path().join("export/search_accuracy.json");
         stats.export(&dest).expect("导出应成功");
 
         let content = std::fs::read_to_string(&dest).unwrap();
         let value: serde_json::Value = serde_json::from_str(&content).unwrap();
-        assert_eq!(value["total"], 1);
+        assert_eq!(value["total"], 2);
         assert_eq!(value["success"], 1);
-        assert_eq!(value["lastIdentifier"], "C:/Apps/A.exe");
+        assert_eq!(value["lastIdentifier"], "C:/Apps/Notepad.exe");
+        assert_eq!(value["records"][0]["query"], "viv");
+        assert_eq!(value["records"][0]["candidate"], "Vivaldi");
+        assert_eq!(value["records"][0]["target"], "C:/Apps/Vivaldi.lnk");
+        assert_eq!(value["records"][0]["isFirst"], true);
+        assert_eq!(value["records"][1]["query"], "note");
+        assert_eq!(value["records"][1]["isFirst"], false);
     }
 
-    /// 手工改坏的计数在载入时归一化：成功次数不超过总次数。
+    /// 旧的纯聚合计数文件（无明细）按空统计载入：聚合由明细派生，无法还原历史明细。
     #[test]
-    fn success_is_clamped_to_total_on_load() {
+    fn legacy_aggregate_file_loads_empty() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(STATS_FILE_NAME),
-            r#"{ "total": 1, "success": 5, "lastIdentifier": "x" }"#,
+            r#"{ "total": 8, "success": 8, "lastIdentifier": "x" }"#,
         )
         .unwrap();
 
         let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
-        assert_eq!((snapshot.total, snapshot.success), (1, 1));
+        assert_eq!((snapshot.total, snapshot.success), (0, 0));
+        assert!(snapshot.last_identifier.is_none());
     }
 }

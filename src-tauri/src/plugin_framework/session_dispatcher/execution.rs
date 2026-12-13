@@ -317,7 +317,12 @@ impl SessionDispatcher {
                 // 锁在块内读取并立即释放，落盘不跨 await。
                 let stats = self.search_accuracy.read().clone();
                 if let Some(stats) = stats {
-                    let snapshot = stats.record(exec_ctx.target.payload(), is_first);
+                    let snapshot = stats.record(
+                        query_text,
+                        &exec_ctx.display_name,
+                        exec_ctx.target.payload(),
+                        is_first,
+                    );
                     // 记录后广播最新快照：设置窗口的统计页据此实时刷新。
                     let emitter = self.search_accuracy_emitter.read().clone();
                     if let Some(emitter) = emitter {

@@ -196,7 +196,7 @@
       "empty": "No statistics yet: they accumulate as you launch candidates from search.",
       "loadFailed": "Failed to load statistics: {message}",
       "exportTitle": "Export data",
-      "exportHint": "Save the accuracy statistics as a JSON file",
+      "exportHint": "Save the accuracy statistics and per-launch history as a JSON file",
       "exportAction": "Export",
       "exportFilter": "JSON file",
       "exportSuccess": "Statistics exported to {path}",

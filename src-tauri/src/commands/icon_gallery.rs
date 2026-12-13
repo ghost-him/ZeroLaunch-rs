@@ -4,7 +4,6 @@
 //! 列表只读图标缓存并立即返回；缺失图标交给后台预取（与查询共用去重与限流），
 //! 逐项推送 `bridge-icon-updated` 由前端回填。
 
-use crate::commands::bridge::prefetch_icons;
 use crate::commands::bridge_error::BridgeError;
 use crate::sdk::HostApi;
 use crate::state::app_state::AppState;
@@ -112,14 +111,12 @@ async fn collect_icons(state: &AppState, retry: bool) -> GalleryIconList {
         });
     }
 
-    if !missing.is_empty() {
-        prefetch_icons(
-            state.get_main_handle(),
-            state.get_core_handle(),
-            generation,
-            missing,
-        );
-    }
+    crate::commands::icon_events::schedule_icon_backfill(
+        state.get_main_handle(),
+        state.get_core_handle(),
+        generation,
+        missing,
+    );
 
     GalleryIconList {
         generation,

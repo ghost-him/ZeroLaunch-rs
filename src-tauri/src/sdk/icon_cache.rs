@@ -8,10 +8,13 @@ use crate::utils::data_url::is_raster_icon;
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;
 use std::path::Path;
+use std::sync::{Arc, LazyLock};
+use tokio::sync::Semaphore;
 use tracing::{info, warn};
 use zerolaunch_plugin_api::host::{CacheLevel, HostApiError};
 use zerolaunch_plugin_api::services::icon::IconExtractor;
 use zerolaunch_plugin_api::services::IconRequest;
+use zerolaunch_plugin_api::{CandidateId, PluginHandle};
 
 /// 失败记录文件名（位于 L2 图标缓存目录内）。
 const FAILURES_FILE: &str = "failures.json";
@@ -433,6 +436,38 @@ fn read_dir_or_create(path: &str) -> std::io::Result<std::fs::ReadDir> {
             std::fs::read_dir(path)
         }
         Err(e) => Err(e),
+    }
+}
+
+/// 查询结果图标的进程级后台补齐：同键去重 + 并发上限，完成后经回调交付像素数据。
+///
+/// 参数：handle - 图标提取执行体；requests - 待补齐的 (候选 id, 图标请求)；
+///       on_ready - 单条补齐完成（失败时为默认图标）后的回调。
+/// 说明：查询响应不等待本任务；回调在异步任务中执行，调用方负责线程安全。
+pub(crate) fn spawn_backfill(
+    handle: Arc<PluginHandle>,
+    requests: Vec<(CandidateId, IconRequest)>,
+    on_ready: Arc<dyn Fn(CandidateId, Vec<u8>) + Send + Sync>,
+) {
+    /// 正在下载的图标缓存键（避免同一图标被多个查询重复抓取）。
+    static INFLIGHT: LazyLock<DashSet<String>> = LazyLock::new(DashSet::new);
+    /// 全局限流：图标下载不参与查询耗时，但仍需限制并发避免网络风暴。
+    static PERMITS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(4)));
+
+    for (id, request) in requests {
+        let key = request.get_hash_string();
+        if !INFLIGHT.insert(key.clone()) {
+            continue;
+        }
+        let handle = handle.clone();
+        let on_ready = on_ready.clone();
+        let permits = PERMITS.clone();
+        tauri::async_runtime::spawn(async move {
+            let _permit = permits.acquire().await;
+            let data = handle.get_icon_or_default(request).await;
+            INFLIGHT.remove(&key);
+            on_ready(id, data);
+        });
     }
 }
 

@@ -10,7 +10,7 @@ use crate::core::search_accuracy::SearchAccuracyExportError;
 use crate::logging::LogArchiveError;
 use crate::plugin_framework::PluginManagerError;
 use crate::plugin_framework::SessionDispatcherError;
-use crate::plugin_market::MarketError;
+use crate::plugin_market::{MarketError, MarketServiceError};
 use crate::SettingsWindowError;
 
 /// 前后端通信统一错误类型。这个只可以用于前端后通信，不可以在内部模块使用该错误。内部模块的错误应该自己定义自己的错误。
@@ -195,6 +195,21 @@ impl From<MarketError> for BridgeError {
                 BridgeError::validation_failed(e.to_string())
             }
             MarketError::Parse(msg) => BridgeError::validation_failed(msg.clone()),
+        }
+    }
+}
+
+/// 将市场协调错误转换为 IPC 边界使用的 BridgeError。
+/// 网络/安装错误沿用各自映射；文件名非法 → 校验失败；暂存读写失败 → 内部错误。
+impl From<MarketServiceError> for BridgeError {
+    fn from(e: MarketServiceError) -> Self {
+        match e {
+            MarketServiceError::Market(e) => e.into(),
+            MarketServiceError::Install(e) => e.into(),
+            MarketServiceError::InvalidPackage(msg) => {
+                BridgeError::validation_failed(format!("插件包文件名不合法: {msg}"))
+            }
+            MarketServiceError::Staging(msg) => BridgeError::internal(msg),
         }
     }
 }

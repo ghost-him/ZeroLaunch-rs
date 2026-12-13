@@ -10,6 +10,7 @@
 //! （validate → apply → 副作用 → 广播 → 持久化），不得在此直调配置写路径。
 //! issue 工具的外部副作用（开浏览器、写剪贴板）一律经 `PluginHandle` 转交宿主。
 
+mod context;
 mod manual;
 mod prompt;
 mod settings;
@@ -17,6 +18,7 @@ mod tools;
 mod trace;
 mod wiki;
 
+pub use context::{bound_history, collect_triggers, search_hits, HelpAskPayload, HelpMessageDto};
 pub use manual::{ComponentNavigation, ManualHit, SettingsManual};
 pub use settings::{HelpAgentSettings, HELP_AGENT_CONFIG_ID};
 pub use tools::AgentTool;

@@ -12,6 +12,7 @@ use zerolaunch_plugin_api::services::hotkey::types::{
 };
 mod icon_cache;
 
+pub(crate) use icon_cache::spawn_backfill;
 use icon_cache::IconCacheService;
 use zerolaunch_plugin_api::services::installation_monitor::types::InstallationCallback;
 use zerolaunch_plugin_api::services::model::{

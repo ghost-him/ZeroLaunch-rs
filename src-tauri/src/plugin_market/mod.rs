@@ -1,7 +1,8 @@
 //! 插件市场 — GitHub topic 仓库发现、最新发布解析与插件包下载。
 //!
-//! 纯网络/解析域：不依赖 plugin_framework（安装编排在 commands 层组合
-//! PluginManager），只提供 GitHub REST 客户端与可离线的纯解析函数；
+//! 网络/解析域提供 GitHub REST 客户端与可离线的纯解析函数；展示数据缓存决策、
+//! 安装/预检编排与暂存管理在 [`service`] 中组合 `PluginManager` 完成，命令层
+//! 只做参数解包与错误映射；
 //! 发布侧元数据（清单元文 / 图标）与发布包内的清单共用 `plugin-protocol`
 //! 的 `Manifest`，图标载荷编码复用 `plugin-host::icon` 的单点实现。
 //!
@@ -24,6 +25,9 @@ use zerolaunch_plugin_protocol::manifest::Manifest;
 
 /// 市场数据的本地磁盘缓存（24h TTL + 手动刷新；列表与卡片元数据共用）。
 pub mod cache;
+/// 市场业务协调：缓存决策、安装/预检编排与暂存管理。
+pub mod service;
+pub use service::{MarketListResult, MarketPackagePreview, MarketServiceError};
 mod card_meta;
 
 /// 插件仓库 topic：`https://github.com/topics/zerolaunch-plugin` 背后的主题标签。

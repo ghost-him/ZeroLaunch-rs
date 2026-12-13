@@ -6,13 +6,11 @@ use crate::plugin_framework::ResultActionDto;
 use crate::plugin_framework::{ConfirmOutcome, ConfirmRequest, HostView, PluginView};
 use crate::state::app_state::AppState;
 use crate::utils::data_url::to_data_url;
-use dashmap::DashSet;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::Semaphore;
 use tracing::{debug, info};
-use zerolaunch_plugin_api::host::{CacheLevel, PluginHandle, PluginHost};
+use zerolaunch_plugin_api::host::{CacheLevel, PluginHost};
 use zerolaunch_plugin_api::services::IconRequest;
 use zerolaunch_plugin_api::{CandidateId, Query, QueryResponse};
 // ============================================================================
@@ -41,63 +39,6 @@ pub struct BridgeSearchResult {
     pub has_system_params: bool,
     #[serde(rename = "triggerKeywords")]
     pub trigger_keywords: Vec<String>,
-}
-
-/// 查询结果图标异步回填事件载荷（`bridge-icon-updated`）。
-///
-/// 查询响应只读图标缓存，未命中项以空串占位；后台补齐后逐条推送本载荷，
-/// 前端按候选 id 就地替换图标（过期世代直接丢弃）。仅用于 bridge 查询结果回填。
-#[derive(Serialize, Clone, Debug)]
-struct BridgeIconUpdate {
-    /// 候选缓存世代：前端据此丢弃候选刷新后才到达的旧回填。
-    #[serde(rename = "candidateGeneration")]
-    candidate_generation: u64,
-    /// 候选 id（与本次查询响应中的 `results[].id` 一致）。
-    #[serde(rename = "id")]
-    id: CandidateId,
-    /// 图标 data URL；补齐失败时为默认图标（不会为空串）。
-    #[serde(rename = "icon")]
-    icon: String,
-}
-
-/// 后台补齐查询响应中缺失的图标。
-///
-/// 仅由 `bridge_query` 的列表分支调用；查询响应不等待本任务。
-/// 同一图标请求进程内只下载一次（并发上限 4），每完成一项立即推送
-/// `bridge-icon-updated`，失败时回退默认图标。
-/// 参数：app - 事件推送句柄；core_handle - 图标提取执行体；
-///       candidate_generation - 候选缓存世代；requests - 待补齐的 (候选 id, 图标请求)。
-pub(crate) fn prefetch_icons(
-    app: Arc<AppHandle>,
-    core_handle: Arc<PluginHandle>,
-    candidate_generation: u64,
-    requests: Vec<(CandidateId, IconRequest)>,
-) {
-    /// 正在下载的图标缓存键（避免同一图标被多个查询重复抓取）。
-    static INFLIGHT: LazyLock<DashSet<String>> = LazyLock::new(DashSet::new);
-    /// 全局限流：图标下载不参与查询耗时，但仍需限制并发避免网络风暴。
-    static PERMITS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(4)));
-
-    for (id, request) in requests {
-        let key = request.get_hash_string();
-        if !INFLIGHT.insert(key.clone()) {
-            continue;
-        }
-        let app = app.clone();
-        let core_handle = core_handle.clone();
-        let permits = PERMITS.clone();
-        tauri::async_runtime::spawn(async move {
-            let _permit = permits.acquire().await;
-            let data = core_handle.get_icon_or_default(request).await;
-            INFLIGHT.remove(&key);
-            let payload = BridgeIconUpdate {
-                candidate_generation,
-                id,
-                icon: to_data_url(&data),
-            };
-            let _ = app.emit("bridge-icon-updated", payload);
-        });
-    }
 }
 
 #[derive(Serialize, Debug)]
@@ -375,7 +316,7 @@ pub async fn bridge_query(
             }
 
             if !pending_icons.is_empty() {
-                prefetch_icons(
+                crate::commands::icon_events::schedule_icon_backfill(
                     state.get_main_handle(),
                     core_handle,
                     candidate_generation,

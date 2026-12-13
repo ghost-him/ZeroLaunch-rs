@@ -22,7 +22,6 @@ use zerolaunch_platform_windows::{exe_dir, windows_platform_services};
 use zerolaunch_plugin_api::host::PluginSdkConfig;
 use zerolaunch_plugin_api::services::hotkey::types::HotkeyEventFilter;
 use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
-use zerolaunch_plugin_api::services::AppResourceService;
 use zerolaunch_plugin_api::PluginContext;
 
 use crate::cli_server::server::apply_enabled as apply_cli_server_enabled;
@@ -31,6 +30,7 @@ use crate::core::config::bias_settings::{bias_settings_to_rules, BiasSettings};
 use crate::core::config::event::create_plugin_event_bus;
 use crate::core::config::{ConfigEvent, ConfigManager};
 use crate::core::i18n::I18nManager;
+use crate::core::resource::AppResourceService;
 use crate::core::search_accuracy::SearchAccuracyStats;
 use crate::core::storage::HostStorage;
 use crate::ensure_setting_window;

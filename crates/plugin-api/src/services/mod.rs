@@ -9,7 +9,6 @@ pub mod installation_monitor;
 pub mod model;
 pub mod parameter;
 pub mod path;
-pub mod resource;
 pub mod shell;
 pub mod storage;
 pub mod theme;
@@ -36,7 +35,6 @@ pub use model::{
 pub use parameter::types::{ParameterError, ParameterSnapshot};
 pub use parameter::*;
 pub use path::*;
-pub use resource::*;
 pub use shell::*;
 pub use storage::*;
 pub use theme::{Theme, ThemeProvider};

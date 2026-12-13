@@ -7,6 +7,7 @@ pub mod exclusion_rule;
 pub mod i18n;
 pub mod model;
 pub mod parameter;
+pub mod resource;
 pub mod search_accuracy;
 pub mod storage;
 pub mod timer;

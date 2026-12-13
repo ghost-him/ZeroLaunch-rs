@@ -8736,7 +8736,6 @@ dependencies = [
  "base64 0.23.1",
  "bincode-next",
  "blake3",
- "dashmap",
  "image",
  "kmeans_colors",
  "once_cell",

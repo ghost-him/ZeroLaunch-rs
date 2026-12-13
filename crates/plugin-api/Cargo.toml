@@ -17,8 +17,8 @@ regex.workspace = true
 tracing.workspace = true
 blake3.workspace = true
 bincode-next.workspace = true
-dashmap.workspace = true
 parking_lot.workspace = true
+
 image.workspace = true
 resvg.workspace = true
 usvg.workspace = true

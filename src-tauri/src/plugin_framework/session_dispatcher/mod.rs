@@ -2468,6 +2468,7 @@ impl SessionDispatcher {
 mod tests {
     use super::*;
     use crate::core::config::setting_builders::SchemaBuilder;
+    use crate::core::resource::AppResourceService;
     use crate::core::storage::HostStorage;
     use crate::core::timer::TokioTimerManager;
     use crate::test_support::*;
@@ -2479,7 +2480,6 @@ mod tests {
     use zerolaunch_plugin_api::plugin::{
         PanelInteraction, PanelKeyAction, PanelKeyBinding, PluginTrigger,
     };
-    use zerolaunch_plugin_api::services::resource::AppResourceService;
     use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
     use zerolaunch_plugin_api::services::theme::{Theme, ThemeProvider};
     use zerolaunch_plugin_api::{ActionExecutor, ResultAction, TargetType};

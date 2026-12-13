@@ -20,7 +20,7 @@ scope: "tool:edit(crates/plugin-api/src/**), tool:write(crates/plugin-api/src/**
 **错误做法**：
 - 把平台特定代码放在 `core/`、`builtin_plugin/` 或 `plugin_framework/` 中（平台实现必须集中在 `platform-windows/`）
 - 从内置插件代码绕过 `PluginHandle` 直接调用平台 API（第三方插件在子进程，天然不可达，经 SDK `host/*` RPC）
-- 在 `PluginHandle` 中保存服务实现/平台 Arc 字段（职责混入宿主层）；在 `PlatformServices` 中放宿主级服务（model/storage/timer/parameter_resolver/app_resource 与 OS 无关，不属于平台面）
+- 在 `PluginHandle` 中保存服务实现/平台 Arc 字段（职责混入宿主层）；在 `PlatformServices` 中放宿主级服务（model/storage/timer/parameter_resolver 与 OS 无关，不属于平台面）
 
 ## 新增方法决策
 

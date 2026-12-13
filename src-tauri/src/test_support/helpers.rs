@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use parking_lot::RwLock;
 
 use super::stubs::*;
+use crate::core::resource::AppResourceService;
 use zerolaunch_plugin_api::host::{
     build_resource_path, CacheLevel, HostApiError, OpenTarget, PluginHandle, PluginHost,
     PluginSdkConfig,
@@ -26,7 +27,6 @@ use zerolaunch_plugin_api::services::model::{
 use zerolaunch_plugin_api::services::parameter::resolver::ParameterResolver;
 use zerolaunch_plugin_api::services::parameter::types::ParameterSnapshot;
 use zerolaunch_plugin_api::services::path::path_resolver::KnownPath;
-use zerolaunch_plugin_api::services::resource::AppResourceService;
 use zerolaunch_plugin_api::services::shell::CommandRunMode;
 use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
 use zerolaunch_plugin_api::services::theme::Theme;

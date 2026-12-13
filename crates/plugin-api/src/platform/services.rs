@@ -1,7 +1,7 @@
 //! PlatformServices — 平台实现的统一集合（平台端口）。
 //!
 //! 只收纳 OS 特定、由平台 crate（platform-windows）提供实现的服务 trait 对象；
-//! 宿主级服务（model/storage/timer/parameter_resolver/app_resource/icon_cache 等）
+//! 宿主级服务（model/storage/timer/parameter_resolver/icon_cache 等）
 //! 与 OS 无关，不属于平台面，留在宿主侧。
 //!
 //! 由平台 crate 的工厂函数（如 platform-windows 的 `windows_platform_services`）

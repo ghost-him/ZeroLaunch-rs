@@ -311,11 +311,11 @@ pub fn collect_all_builtin_entries(ctx: &InventoryContext) -> CollectedBuiltins 
 mod tests {
     use super::*;
     use crate::core::config::ConfigManager;
+    use crate::core::resource::AppResourceService;
     use crate::core::timer::TokioTimerManager;
     use crate::plugin_framework::{PluginRegistry, SessionDispatcher};
     use crate::test_support::*;
     use zerolaunch_plugin_api::config::Configurable;
-    use zerolaunch_plugin_api::services::resource::AppResourceService;
     use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
     use zerolaunch_plugin_api::services::theme::{Theme, ThemeProvider};
     use zerolaunch_plugin_api::HostApiError;

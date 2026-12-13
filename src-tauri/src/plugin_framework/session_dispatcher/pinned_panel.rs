@@ -8,8 +8,8 @@
 use std::time::Instant;
 
 use crate::core::parameter::TemplateParser;
+use crate::utils::data_url::to_data_url;
 use tracing::{info, warn};
-use zerolaunch_plugin_api::common::ImageUtils;
 use zerolaunch_plugin_api::host::{CacheLevel, PluginHost};
 use zerolaunch_plugin_api::services::icon_request::IconRequest;
 use zerolaunch_plugin_api::{
@@ -144,9 +144,7 @@ impl SessionDispatcher {
             _ => IconRequest::Path(String::new()),
         };
         let data = match host_api {
-            Some(api) => {
-                ImageUtils::to_data_url(&api.get_icon_or_default(&request, CacheLevel::Full).await)
-            }
+            Some(api) => to_data_url(&api.get_icon_or_default(&request, CacheLevel::Full).await),
             None => String::new(),
         };
         self.pinned_icon_cache.write().insert(key, data.clone());
@@ -257,7 +255,7 @@ impl SessionDispatcher {
         // 图标落盘为 data URL：面板渲染零 IO；失败回落空串（前端占位），不阻断固定。
         let host_api = { self.host_api.read().clone() };
         let icon = match host_api {
-            Some(api) => ImageUtils::to_data_url(
+            Some(api) => to_data_url(
                 &api.get_icon_or_default(&candidate.icon, CacheLevel::Full)
                     .await,
             ),

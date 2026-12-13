@@ -1,4 +1,5 @@
 use crate::com_guard::ComGuard;
+use crate::image_utils::{is_raster_icon, ImageUtils};
 use crate::utils::get_u16_vec;
 use async_trait::async_trait;
 use base64::prelude::*;
@@ -27,9 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
 use windows::Win32::UI::WindowsAndMessaging::{LoadImageW, IMAGE_ICON, LR_LOADFROMFILE};
 use windows_core::BOOL;
 use windows_core::PCWSTR;
-use zerolaunch_plugin_api::common::image_utils::ImageUtils;
 use zerolaunch_plugin_api::host::HostApiError;
 use zerolaunch_plugin_api::services::icon::IconExtractor;
+use zerolaunch_plugin_api::services::IconRequest;
 
 /// 文件类型枚举
 #[derive(Debug, PartialEq)]
@@ -68,7 +69,8 @@ fn get_file_type(path: &str) -> FileType {
 }
 
 /// Windows 平台图标提取器。
-/// 实现了 IconExtractor trait 的 6 个平台原语方法。
+/// 实现 IconExtractor 契约：提取与后处理、默认图标回退、网络可用性检测；
+/// 平台原语（路径/网址/扩展名提取）是本模块的私有方法。
 /// 图标提取逻辑从 core::image_processor 搬迁而来，直接使用 IconRequest（不再有 ImageIdentity 转换）。
 pub struct WindowsIconExtractor {
     /// 默认应用图标路径
@@ -944,33 +946,77 @@ impl WindowsIconExtractor {
     }
 }
 
+impl WindowsIconExtractor {
+    /// 按请求类型分发给对应的平台原语；Data 请求按 data URL / base64 解码直通。
+    /// 参数：request - 图标请求。
+    /// 返回：PNG 或已解码的原始字节，失败返回 HostApiError。
+    async fn extract(&self, request: &IconRequest) -> Result<Vec<u8>, HostApiError> {
+        match request {
+            IconRequest::Path(p) => self.load_image_from_path(p).await,
+            IconRequest::Url(u) => {
+                if !*self.enable_online.read() {
+                    return Err(HostApiError::IconExtractionFailed {
+                        request: u.clone(),
+                        reason: "Online icon fetching is disabled".to_string(),
+                    });
+                }
+                self.fetch_website_favicon_data(u).await
+            }
+            IconRequest::Extension(e) => Self::extract_icon_from_extension(e).await,
+            IconRequest::Data(data) => decode_data_url(data),
+        }
+    }
+}
+
+/// 解码 data URL 或纯 base64 为原始字节（IconRequest::Data 直通路径）。
+/// 参数：data - "data:<mime>;base64,<payload>" 形式或纯 base64 字符串。
+/// 返回：解码后的字节；格式不合法返回 HostApiError。
+fn decode_data_url(data: &str) -> Result<Vec<u8>, HostApiError> {
+    let payload = data.rsplit_once(";base64,").map(|(_, p)| p).unwrap_or(data);
+    BASE64_STANDARD
+        .decode(payload)
+        .map_err(|e| HostApiError::IconExtractionFailed {
+            request: "data".to_string(),
+            reason: format!("data URL 解码失败: {}", e),
+        })
+}
+
 #[async_trait]
 impl IconExtractor for WindowsIconExtractor {
-    async fn extract_from_path(&self, path: &str) -> Result<Vec<u8>, HostApiError> {
-        self.load_image_from_path(path).await
+    async fn extract_and_process(&self, request: &IconRequest) -> Result<Vec<u8>, HostApiError> {
+        const MAX_ICON_SIZE: u32 = 128;
+        let data = self.extract(request).await?;
+        // 0. 非位图输入（插件图标常以 SVG 矢量提供）先光栅化为 PNG
+        //    后续裁剪/缩放/编码都是位图链路，矢量字节会在每一步失败并原样透出，
+        //    最终按位图 MIME 编码的 data URL 消费方无法解码（图标显示为破图）。
+        let data = if is_raster_icon(&data) {
+            data
+        } else {
+            ImageUtils::convert_image_to_png(data.clone())
+                .await
+                .unwrap_or(data)
+        };
+        // 1. 裁剪透明/白边（失败回退原数据）
+        let trimmed = ImageUtils::trim_transparent_white_border(data.clone()).unwrap_or(data);
+        // 2. 超过 128×128 时等比缩放到 128（失败回退裁剪产物）
+        let resized = ImageUtils::resize_image(trimmed.clone(), MAX_ICON_SIZE, MAX_ICON_SIZE)
+            .await
+            .unwrap_or(trimmed);
+        // 3. WebP 无损编码（失败回退原始字节，MIME 侧按字节头嗅探兜底）
+        Ok(ImageUtils::to_webp(resized.clone()).unwrap_or(resized))
     }
 
-    async fn extract_from_url(&self, url: &str) -> Result<Vec<u8>, HostApiError> {
-        let enable_online = *self.enable_online.read();
-        if !enable_online {
-            return Err(HostApiError::IconExtractionFailed {
-                request: url.to_string(),
-                reason: "Online icon fetching is disabled".to_string(),
-            });
+    async fn load_default_icon(&self, request: &IconRequest) -> Vec<u8> {
+        let default_path = match request {
+            IconRequest::Url(_) => &self.default_web_icon_path,
+            _ => &self.default_app_icon_path,
+        };
+        let png = tokio::fs::read(default_path).await.unwrap_or_default();
+        if png.is_empty() {
+            return png;
         }
-        self.fetch_website_favicon_data(url).await
-    }
-
-    async fn extract_from_extension(&self, ext: &str) -> Result<Vec<u8>, HostApiError> {
-        Self::extract_icon_from_extension(ext).await
-    }
-
-    fn default_app_icon_path(&self) -> &str {
-        &self.default_app_icon_path
-    }
-
-    fn default_web_icon_path(&self) -> &str {
-        &self.default_web_icon_path
+        // 与提取路径一致编码为 WebP，统一返回字节格式
+        ImageUtils::to_webp(png.clone()).unwrap_or(png)
     }
 
     fn is_network_available(&self) -> bool {
@@ -978,5 +1024,37 @@ impl IconExtractor for WindowsIconExtractor {
             let mut flags = INTERNET_CONNECTION::default();
             InternetGetConnectedState(&mut flags, None).is_ok()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 最小可渲染 SVG（第三方插件图标常见形态）。
+    const SVG_SOURCE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#2f7fd8"/></svg>"##;
+
+    /// 以 data URL 形式提供 SVG，与插件候选图标下发形态一致。
+    fn svg_data_url() -> String {
+        format!(
+            "data:image/svg+xml;base64,{}",
+            BASE64_STANDARD.encode(SVG_SOURCE)
+        )
+    }
+
+    /// SVG 图标必须光栅化为位图，否则 data URL 只能按位图 MIME 标注，消费方解码失败（破图）。
+    #[tokio::test]
+    async fn svg_icon_is_rasterized_to_bitmap() {
+        let extractor = WindowsIconExtractor::new(String::new(), String::new());
+        let processed = extractor
+            .extract_and_process(&IconRequest::Data(svg_data_url()))
+            .await
+            .expect("SVG 图标应能完成提取与后处理");
+
+        let format = image::guess_format(&processed).expect("处理结果必须是可识别位图");
+        assert!(
+            matches!(format, image::ImageFormat::WebP | image::ImageFormat::Png),
+            "SVG 应被光栅化，实际格式: {format:?}"
+        );
     }
 }

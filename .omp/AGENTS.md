@@ -99,8 +99,7 @@ ZeroLaunch-rs/                          ← Cargo workspace 根
 │   │       ├── host/                   ← HostApiError, OpenTarget, CacheLevel, PluginHandle, PluginSdkConfig
 │   │       ├── platform/               ← PlatformCapability, PlatformCapabilities
 │   │       ├── plugin/                 ← Plugin trait, Query/QueryResponse, 组件 trait, CachedCandidateData
-│   │       ├── services/               ← 能力域 trait（具体数量以代码为准；新增域时**必须**在此登记）
-│   │       └── common/                 ← DirUtils, ImageUtils
+│   │       └── services/               ← 能力域 trait（具体数量以代码为准；新增域时**必须**在此登记）
 │   ├── plugin-protocol/                ← zerolaunch-plugin-protocol
 │   │   └── src/                        ← JSON-RPC 消息体, 方法名常量, manifest schema, 错误码, codec (LSP Content-Length 帧编解码)
 │   ├── plugin-host/                    ← zerolaunch-plugin-host

@@ -1,30 +1,28 @@
+//! Windows 图标管线的位图处理工具（光栅化 / 裁剪 / 缩放 / PNG / WebP 编码）。
+
 use image::GenericImageView;
 use image::ImageBuffer;
 use image::ImageEncoder;
 use image::ImageFormat;
 use image::Rgba;
 use image::RgbaImage;
-use kmeans_colors::get_kmeans;
-use palette::{IntoColor, Lab, Srgb};
-use rand::RngExt;
-use rayon::prelude::*;
 use std::io::Cursor;
-use std::sync::{Arc, Mutex};
-use tracing::info;
 
-/// 跨平台图片处理工具的错误类型。
-/// 不依赖 crate::error，SDK 内部自足。
+/// 图片处理工具的错误类型。
 #[derive(Debug, thiserror::Error)]
 pub enum ImageUtilsError {
+    /// 解码、编码或光栅化失败（含输入为空、内容为 HTML、尺寸非法）。
     #[error("图片处理错误: {0}")]
     ProcessingError(String),
 
+    /// 阻塞任务 join 失败（线程 panic 或运行时关闭）。
     #[error("任务执行错误: {0}")]
     TaskJoinError(String),
 }
 
-/// 跨平台图片处理工具函数集合。
-/// 从 core::image_processor 中提取的平台无关逻辑，不依赖任何 Windows API。
+/// Windows 图标管线的位图处理工具集合。
+///
+/// 仅限本 crate 的图标提取管线内部使用（`mod image_utils` 私有），不对外导出。
 pub struct ImageUtils;
 
 impl ImageUtils {
@@ -39,7 +37,7 @@ impl ImageUtils {
             ));
         }
 
-        if Self::is_html_content(&image_data) {
+        if is_html_content(&image_data) {
             return Err(ImageUtilsError::ProcessingError(
                 "Downloaded content appears to be HTML, not an image".to_string(),
             ));
@@ -132,41 +130,6 @@ impl ImageUtils {
         Ok(webp_data)
     }
 
-    /// 将图片字节数据转换为 base64 data URL（MIME 由 image crate 的字节头嗅探决定）。
-    /// 参数：data - 图片字节数据。
-    /// 返回：data URL 字符串；空数据返回空字符串；无法识别格式时按 PNG 标注。
-    pub fn to_data_url(data: &[u8]) -> String {
-        if data.is_empty() {
-            return String::new();
-        }
-        use base64::Engine;
-        let mime = image::guess_format(data)
-            .map(|format| format.to_mime_type())
-            .unwrap_or("image/png");
-        format!(
-            "data:{};base64,{}",
-            mime,
-            base64::engine::general_purpose::STANDARD.encode(data)
-        )
-    }
-
-    /// 判断数据是否像是 HTML 内容。
-    /// 参数：data - 待检测的字节数据。
-    /// 返回：true 表示是 HTML 内容。
-    pub fn is_html_content(data: &[u8]) -> bool {
-        if let Ok(s) = std::str::from_utf8(data) {
-            let s_trimmed = s.trim_start();
-            if s_trimmed.eq_ignore_ascii_case("<!DOCTYPE html")
-                || s_trimmed.starts_with("<!DOCTYPE html")
-                || s_trimmed.starts_with("<html")
-                || s_trimmed.starts_with("<HTML")
-            {
-                return true;
-            }
-        }
-        false
-    }
-
     /// 调整图片大小，如果超过指定尺寸则等比缩放。
     /// 参数：data - PNG 图片字节数据；max_width - 最大宽度；max_height - 最大高度。
     /// 返回：调整大小后的 PNG 字节数据，失败返回 ImageUtilsError。
@@ -225,28 +188,28 @@ impl ImageUtils {
         'outer: for layer in 0..size / 2 {
             for x in layer..size - layer {
                 let pixel = img.get_pixel(x, layer);
-                if !Self::is_white_or_transparent(pixel) {
+                if !is_white_or_transparent(pixel) {
                     break 'outer;
                 }
             }
 
             for y in layer..size - layer {
                 let pixel = img.get_pixel(size - 1 - layer, y);
-                if !Self::is_white_or_transparent(pixel) {
+                if !is_white_or_transparent(pixel) {
                     break 'outer;
                 }
             }
 
             for x in layer..size - layer {
                 let pixel = img.get_pixel(x, size - 1 - layer);
-                if !Self::is_white_or_transparent(pixel) {
+                if !is_white_or_transparent(pixel) {
                     break 'outer;
                 }
             }
 
             for y in layer..size - layer {
                 let pixel = img.get_pixel(layer, y);
-                if !Self::is_white_or_transparent(pixel) {
+                if !is_white_or_transparent(pixel) {
                     break 'outer;
                 }
             }
@@ -284,11 +247,6 @@ impl ImageUtils {
         Ok(output)
     }
 
-    /// 判断像素是否为白色或透明。
-    fn is_white_or_transparent(pixel: Rgba<u8>) -> bool {
-        pixel[3] < 10 || (pixel[0] > 245 && pixel[1] > 245 && pixel[2] > 245)
-    }
-
     /// 将 RGBA 图像数据编码为 PNG 格式。
     /// 参数：rgba_image - RGBA 格式图像缓冲区。
     /// 返回：PNG 字节数据，失败返回 ImageUtilsError。
@@ -305,141 +263,35 @@ impl ImageUtils {
             })?;
         Ok(buffer)
     }
-
-    /// 获取图片的主色调。
-    /// 使用 K-Means 聚类算法分析图片中非透明像素的颜色分布。
-    /// 参数：image_data - PNG 格式图片字节数据。
-    /// 返回：(R, G, B) 主色调元组，失败返回 ImageUtilsError。
-    pub async fn get_dominant_color(image_data: Vec<u8>) -> Result<(u8, u8, u8), ImageUtilsError> {
-        tokio::task::spawn_blocking(move || -> Result<(u8, u8, u8), ImageUtilsError> {
-            let img = image::load_from_memory(&image_data).map_err(|e| {
-                ImageUtilsError::ProcessingError(format!(
-                    "Failed to load image for color analysis: {}",
-                    e
-                ))
-            })?;
-            let rgba_img = img.to_rgba8();
-
-            let pixels: Vec<[u8; 3]> = rgba_img
-                .pixels()
-                .par_bridge()
-                .filter_map(|pixel| {
-                    if pixel[3] != 0 {
-                        Some([pixel[0], pixel[1], pixel[2]])
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-
-            if pixels.is_empty() {
-                return Err(ImageUtilsError::ProcessingError(
-                    "No visible pixels found in image for color analysis".to_string(),
-                ));
-            }
-
-            let lab_samples: Vec<Lab> = pixels
-                .par_iter()
-                .map(|&rgb| Srgb::from(rgb).into_format::<f32>().into_color())
-                .collect();
-
-            let cluster_count = 5;
-            let max_iterations = 20;
-            let tolerance = 1.0;
-            let runs = 3;
-            let verbose = false;
-
-            let lab_samples_arc = Arc::new(lab_samples);
-            let best_result = (0..runs)
-                .into_par_iter()
-                .map(|_| {
-                    let seed = rand::rng().random::<u64>();
-                    let samples = Arc::clone(&lab_samples_arc);
-                    get_kmeans(
-                        cluster_count,
-                        max_iterations,
-                        tolerance,
-                        verbose,
-                        &samples,
-                        seed,
-                    )
-                })
-                .min_by(|a, b| {
-                    a.score
-                        .partial_cmp(&b.score)
-                        .expect("Score comparison should not fail")
-                })
-                .expect("Should have at least one clustering result");
-
-            let cluster_counts = {
-                let counts = vec![0; cluster_count];
-                let counts_mutex = Arc::new(Mutex::new(counts));
-
-                best_result.indices.par_iter().for_each(|&i| {
-                    let mut counts = counts_mutex.lock().expect("Mutex should not be poisoned");
-                    counts[i as usize] += 1;
-                });
-
-                Arc::try_unwrap(counts_mutex)
-                    .expect("Arc should have only one reference")
-                    .into_inner()
-                    .expect("Mutex should not be poisoned")
-            };
-
-            let (dominant_idx, _) = cluster_counts
-                .iter()
-                .enumerate()
-                .max_by_key(|&(_, count)| count)
-                .expect("Should have at least one cluster count");
-
-            let dominant_lab = best_result.centroids[dominant_idx];
-            let srgb: Srgb = dominant_lab.into_color();
-            let rgb = srgb.into_format::<u8>();
-            let (r, g, b) = rgb.into_components();
-
-            info!("Dominant color analysis complete: RGB({}, {}, {})", r, g, b);
-            Ok((r, g, b))
-        })
-        .await
-        .map_err(|e| ImageUtilsError::TaskJoinError(format!("Task join error: {}", e)))?
-    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ImageUtils;
+/// 判断图标字节是否为可识别位图（与宿主缓存校验共用 `infer` 判定集合）。
+/// 参数：data - 图标字节数据。
+/// 返回：true 表示是可识别位图。
+pub fn is_raster_icon(data: &[u8]) -> bool {
+    infer::is_image(data)
+}
 
-    /// 各格式的字节头（image crate 的 guess_format 只读魔数，不需要完整文件）。
-    #[test]
-    fn to_data_url_labels_bytes_by_guessed_format() {
-        let cases: [(&[u8], &str); 5] = [
-            (b"RIFF\x00\x00\x00\x00WEBPVP8L", "data:image/webp;base64,"),
-            (
-                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR",
-                "data:image/png;base64,",
-            ),
-            (
-                &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10],
-                "data:image/jpeg;base64,",
-            ),
-            (b"GIF89a\x01\x00", "data:image/gif;base64,"),
-            (
-                &[0x00, 0x00, 0x01, 0x00, 0x01, 0x00],
-                "data:image/x-icon;base64,",
-            ),
-        ];
-        for (bytes, prefix) in cases {
-            let url = ImageUtils::to_data_url(bytes);
-            assert!(
-                url.starts_with(prefix),
-                "字节头 {bytes:?} 期望 {prefix}，实际 {url}"
-            );
+/// 判断数据是否像是 HTML 内容（下载地址返回网页时提前拒绝）。
+/// 参数：data - 待检测的字节数据。
+/// 返回：true 表示是 HTML 内容。
+fn is_html_content(data: &[u8]) -> bool {
+    if let Ok(s) = std::str::from_utf8(data) {
+        let s_trimmed = s.trim_start();
+        if s_trimmed.eq_ignore_ascii_case("<!DOCTYPE html")
+            || s_trimmed.starts_with("<!DOCTYPE html")
+            || s_trimmed.starts_with("<html")
+            || s_trimmed.starts_with("<HTML")
+        {
+            return true;
         }
     }
+    false
+}
 
-    #[test]
-    fn to_data_url_falls_back_to_png_for_unknown_bytes() {
-        assert!(ImageUtils::to_data_url(b"not an image").starts_with("data:image/png;base64,"));
-        assert_eq!(ImageUtils::to_data_url(b""), "");
-    }
+/// 判断像素是否为白色或透明。
+/// 参数：pixel - RGBA 像素。
+/// 返回：透明（alpha < 10）或接近白色时返回 true。
+fn is_white_or_transparent(pixel: Rgba<u8>) -> bool {
+    pixel[3] < 10 || (pixel[0] > 245 && pixel[1] > 245 && pixel[2] > 245)
 }

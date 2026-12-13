@@ -1,8 +1,9 @@
 //! 宿主图标缓存：L1 内存 + L2 文件缓存，以及按缓存等级读取的提取策略。
 //!
-//! 缓存与策略只服务宿主（HostApi 的实现）；平台 crate 仅通过 IconExtractor
-//! 提供原语与后处理，不感知缓存等级、失败记录与 L1/L2 回填。
+//! 缓存与策略只服务宿主（HostApi 的实现）；平台 crate 通过 IconExtractor
+//! 提供提取与后处理，不感知缓存等级、失败记录与 L1/L2 回填。
 
+use crate::utils::data_url::is_raster_icon;
 use dashmap::{DashMap, DashSet};
 use parking_lot::RwLock;
 use std::path::Path;
@@ -420,15 +421,6 @@ async fn extract_and_cache(
     Ok(data)
 }
 
-/// 判断图标字节是否为可识别位图（image crate 的字节头嗅探）。
-/// 缓存键固定以 .webp 结尾，但历史版本可能写入未光栅化的 SVG 等非位图字节，
-/// 命中此类条目必须按未命中处理并重新提取。
-/// 参数：data - 图标字节数据。
-/// 返回：true 表示是可识别位图。
-fn is_raster_icon(data: &[u8]) -> bool {
-    image::guess_format(data).is_ok()
-}
-
 /// 读取目录；目录不存在时创建后重试。
 /// 参数：path - 目录路径。
 /// 返回：目录条目迭代器，失败返回 io 错误。
@@ -461,38 +453,28 @@ mod tests {
         )
     }
 
-    /// 最小提取器：平台原语不可用，图标只经 IconRequest::Data 直通。
+    /// 最小提取器：返回固定可识别位图；真实光栅化由平台管线测试覆盖。
     struct StubExtractor;
+
+    /// 1×1 透明 PNG 的真实字节，用于证明重新提取产出的是位图而非缓存中的原文。
+    fn tiny_png() -> Vec<u8> {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+            .expect("内置 PNG 基准数据必须合法")
+    }
 
     #[async_trait]
     impl IconExtractor for StubExtractor {
-        async fn extract_from_path(&self, _path: &str) -> Result<Vec<u8>, HostApiError> {
-            Err(HostApiError::IconExtractionFailed {
-                request: "path".to_string(),
-                reason: "stub".to_string(),
-            })
+        async fn extract_and_process(
+            &self,
+            _request: &IconRequest,
+        ) -> Result<Vec<u8>, HostApiError> {
+            Ok(tiny_png())
         }
 
-        async fn extract_from_url(&self, _url: &str) -> Result<Vec<u8>, HostApiError> {
-            Err(HostApiError::IconExtractionFailed {
-                request: "url".to_string(),
-                reason: "stub".to_string(),
-            })
-        }
-
-        async fn extract_from_extension(&self, _ext: &str) -> Result<Vec<u8>, HostApiError> {
-            Err(HostApiError::IconExtractionFailed {
-                request: "extension".to_string(),
-                reason: "stub".to_string(),
-            })
-        }
-
-        fn default_app_icon_path(&self) -> &str {
-            ""
-        }
-
-        fn default_web_icon_path(&self) -> &str {
-            ""
+        async fn load_default_icon(&self, _request: &IconRequest) -> Vec<u8> {
+            Vec::new()
         }
 
         fn is_network_available(&self) -> bool {
@@ -516,9 +498,10 @@ mod tests {
             .await
             .expect("应忽略陈旧条目并重新提取");
 
-        assert!(
-            image::guess_format(&data).is_ok(),
-            "返回内容必须是可识别位图，而不是缓存中的 SVG 文本"
+        assert_eq!(
+            data,
+            tiny_png(),
+            "返回内容必须是重新提取的位图，而不是缓存中的 SVG 文本"
         );
     }
 
@@ -534,35 +517,19 @@ mod tests {
 
     #[async_trait]
     impl IconExtractor for CountingExtractor {
-        async fn extract_from_path(&self, path: &str) -> Result<Vec<u8>, HostApiError> {
+        async fn extract_and_process(
+            &self,
+            _request: &IconRequest,
+        ) -> Result<Vec<u8>, HostApiError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Err(HostApiError::IconExtractionFailed {
-                request: path.to_string(),
+                request: "extract".to_string(),
                 reason: "stub".to_string(),
             })
         }
 
-        async fn extract_from_url(&self, url: &str) -> Result<Vec<u8>, HostApiError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            Err(HostApiError::IconExtractionFailed {
-                request: url.to_string(),
-                reason: "dns error: test".to_string(),
-            })
-        }
-
-        async fn extract_from_extension(&self, ext: &str) -> Result<Vec<u8>, HostApiError> {
-            Err(HostApiError::IconExtractionFailed {
-                request: ext.to_string(),
-                reason: "stub".to_string(),
-            })
-        }
-
-        fn default_app_icon_path(&self) -> &str {
-            ""
-        }
-
-        fn default_web_icon_path(&self) -> &str {
-            ""
+        async fn load_default_icon(&self, _request: &IconRequest) -> Vec<u8> {
+            Vec::new()
         }
 
         fn is_network_available(&self) -> bool {

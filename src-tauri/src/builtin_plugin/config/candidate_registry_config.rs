@@ -1,9 +1,9 @@
 use crate::plugin_framework::SessionDispatcher;
 use crate::sdk::HostApi;
+use crate::utils::data_url::to_data_url;
 use async_trait::async_trait;
 use serde::Serialize;
 use std::sync::Arc;
-use zerolaunch_plugin_api::common::ImageUtils;
 use zerolaunch_plugin_api::config::{
     ComponentCore, ComponentType, ConfigActionDef, ConfigError, Configurable, SettingDefinition,
 };
@@ -139,7 +139,7 @@ impl Configurable for CandidateRegistryConfig {
                 {
                     let icon_data = plugin_handle.get_icon_or_default(c.icon.clone()).await;
 
-                    let icon_url = ImageUtils::to_data_url(&icon_data);
+                    let icon_url = to_data_url(&icon_data);
                     results.push(CandidateSummary {
                         name: c.name,
                         target: c.target.payload().to_string(),

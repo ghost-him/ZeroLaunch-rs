@@ -10,6 +10,7 @@ mod com_guard;
 mod focus_monitor;
 mod hotkey;
 mod icon;
+mod image_utils;
 mod installation_monitor;
 mod lnk_resolver;
 mod parameter_providers;

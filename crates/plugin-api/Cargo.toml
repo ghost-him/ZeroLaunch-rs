@@ -8,7 +8,6 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-base64.workspace = true
 once_cell.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -18,13 +17,4 @@ tracing.workspace = true
 blake3.workspace = true
 bincode-next.workspace = true
 parking_lot.workspace = true
-
-image.workspace = true
-resvg.workspace = true
-usvg.workspace = true
-tiny-skia.workspace = true
 tokio.workspace = true
-kmeans_colors.workspace = true
-palette.workspace = true
-rand.workspace = true
-rayon.workspace = true

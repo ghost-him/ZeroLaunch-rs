@@ -8,11 +8,11 @@ use crate::commands::bridge::prefetch_icons;
 use crate::commands::bridge_error::BridgeError;
 use crate::sdk::HostApi;
 use crate::state::app_state::AppState;
+use crate::utils::data_url::to_data_url;
 use crate::utils::trace_id::generate_trace_id;
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::State;
-use zerolaunch_plugin_api::common::ImageUtils;
 use zerolaunch_plugin_api::host::{CacheLevel, PluginHost};
 use zerolaunch_plugin_api::services::IconRequest;
 use zerolaunch_plugin_api::{CandidateId, SearchCandidate};
@@ -71,7 +71,7 @@ async fn cached_icon(host_api: &Arc<HostApi>, candidate: &SearchCandidate) -> St
         .get_icon(&candidate.icon, CacheLevel::CacheOnly)
         .await
     {
-        Ok(data) => ImageUtils::to_data_url(&data),
+        Ok(data) => to_data_url(&data),
         Err(_) => String::new(),
     }
 }

@@ -1,6 +1,5 @@
 //! ZeroLaunch plugin SDK — traits, data types, host API surface.
 
-pub mod common;
 pub mod config;
 pub mod host;
 pub mod platform;

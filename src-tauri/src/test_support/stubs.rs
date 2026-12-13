@@ -43,6 +43,7 @@ use zerolaunch_plugin_api::services::window::window_positioner::{
     PositionRequest, WindowPosition, WindowPositioner,
 };
 use zerolaunch_plugin_api::services::window::WindowManager;
+use zerolaunch_plugin_api::services::IconRequest;
 
 // ===== 主题提供方 =====
 
@@ -62,21 +63,14 @@ pub struct StubIconExtractor;
 
 #[async_trait]
 impl IconExtractor for StubIconExtractor {
-    async fn extract_from_path(&self, _path: &str) -> Result<Vec<u8>, HostApiError> {
+    async fn extract_and_process(&self, _request: &IconRequest) -> Result<Vec<u8>, HostApiError> {
         Ok(vec![])
     }
-    async fn extract_from_url(&self, _url: &str) -> Result<Vec<u8>, HostApiError> {
-        Ok(vec![])
+
+    async fn load_default_icon(&self, _request: &IconRequest) -> Vec<u8> {
+        Vec::new()
     }
-    async fn extract_from_extension(&self, _ext: &str) -> Result<Vec<u8>, HostApiError> {
-        Ok(vec![])
-    }
-    fn default_app_icon_path(&self) -> &str {
-        ""
-    }
-    fn default_web_icon_path(&self) -> &str {
-        ""
-    }
+
     fn is_network_available(&self) -> bool {
         false
     }

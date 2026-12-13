@@ -5,13 +5,13 @@ use crate::plugin_framework::inspector::InspectedQueryEvent;
 use crate::plugin_framework::ResultActionDto;
 use crate::plugin_framework::{ConfirmOutcome, ConfirmRequest, HostView, PluginView};
 use crate::state::app_state::AppState;
+use crate::utils::data_url::to_data_url;
 use dashmap::DashSet;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Semaphore;
 use tracing::{debug, info};
-use zerolaunch_plugin_api::common::ImageUtils;
 use zerolaunch_plugin_api::host::{CacheLevel, PluginHandle, PluginHost};
 use zerolaunch_plugin_api::services::IconRequest;
 use zerolaunch_plugin_api::{CandidateId, Query, QueryResponse};
@@ -93,7 +93,7 @@ pub(crate) fn prefetch_icons(
             let payload = BridgeIconUpdate {
                 candidate_generation,
                 id,
-                icon: ImageUtils::to_data_url(&data),
+                icon: to_data_url(&data),
             };
             let _ = app.emit("bridge-icon-updated", payload);
         });
@@ -350,7 +350,7 @@ pub async fn bridge_query(
             for item in results {
                 // CacheOnly：只读图标缓存（L1 → L2），不触发提取/网络。
                 let icon = match host_api.get_icon(&item.icon, CacheLevel::CacheOnly).await {
-                    Ok(data) => ImageUtils::to_data_url(&data),
+                    Ok(data) => to_data_url(&data),
                     Err(_) => {
                         pending_icons.push((item.id, item.icon.clone()));
                         String::new()

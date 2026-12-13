@@ -1,9 +1,9 @@
+use crate::utils::data_url::to_data_url;
 use async_trait::async_trait;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
-use zerolaunch_plugin_api::common::ImageUtils;
 use zerolaunch_plugin_api::config::{
     ComponentCore, ComponentType, ConfigError, Configurable, SettingDefinition,
 };
@@ -92,7 +92,7 @@ impl PathDetectPlugin {
         let data = handle
             .get_icon_or_default(IconRequest::Extension("folder".to_string()))
             .await;
-        Some(ImageUtils::to_data_url(&data))
+        Some(to_data_url(&data))
     }
 }
 

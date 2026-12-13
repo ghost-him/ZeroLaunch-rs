@@ -1,6 +1,7 @@
 pub mod access_policy;
 pub mod atomic_file;
 pub mod coalescing_refresh;
+pub mod data_url;
 pub mod font_database;
 pub mod locale;
 pub mod notification;

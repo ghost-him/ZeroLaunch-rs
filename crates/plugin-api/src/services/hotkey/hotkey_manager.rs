@@ -29,4 +29,6 @@ pub trait HotkeyManager: Send + Sync {
     fn is_listening(&self) -> bool;
     fn register_callback(&self, id: &str, filter: HotkeyEventFilter, callback: HotkeyCallback);
     fn unregister_callback(&self, id: &str);
+    /// 注销所有 ID 以 prefix 开头的回调（插件卸载时按 `{plugin_id}:` 前缀统一回收）。
+    fn unregister_callbacks_with_prefix(&self, prefix: &str);
 }

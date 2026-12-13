@@ -347,6 +347,7 @@ impl HotkeyManager for StubHotkeyManager {
     }
     fn register_callback(&self, _id: &str, _filter: HotkeyEventFilter, _callback: HotkeyCallback) {}
     fn unregister_callback(&self, _id: &str) {}
+    fn unregister_callbacks_with_prefix(&self, _prefix: &str) {}
 }
 
 // ===== 安装监控 =====
@@ -366,6 +367,7 @@ impl InstallationMonitor for StubInstallationMonitor {
     }
     fn register_callback(&self, _id: &str, _callback: InstallationCallback) {}
     fn unregister_callback(&self, _id: &str) {}
+    fn unregister_callbacks_with_prefix(&self, _prefix: &str) {}
     fn update_watch_paths(&self, _paths: Vec<String>) {}
     fn update_debounce_secs(&self, _secs: f64) {}
 }
@@ -377,6 +379,7 @@ pub struct StubFocusMonitor;
 impl FocusMonitor for StubFocusMonitor {
     fn register_callback(&self, _id: &str, _callback: FocusCallback) {}
     fn unregister_callback(&self, _id: &str) {}
+    fn unregister_callbacks_with_prefix(&self, _prefix: &str) {}
 }
 
 // ===== 存储服务 =====

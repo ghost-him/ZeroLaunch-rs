@@ -6,7 +6,6 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use parking_lot::RwLock;
 use serde_json::{from_value, json, Value};
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,20 +45,6 @@ use zerolaunch_plugin_protocol::{
 use crate::core::i18n::I18nManager;
 use crate::sdk::HostApi;
 
-/// 本处理器为单个插件登记的订阅 ID 集合（按事件族分组）。
-/// 只由 `handle_host_call`（订阅/退订分支）写入，`detach_event_sink` 读取并在卸载时注销，
-/// 避免插件进程退出后残留指向失效推送通道的回调。
-/// 设计债：与 HostApi 内按 "{plugin_id}:{id}" 前缀隔离的回调注册表构成双权威。
-#[derive(Default)]
-struct Subscriptions {
-    /// 已注册的按键事件订阅 ID（未前缀化的插件内 ID）。
-    hotkey: BTreeSet<String>,
-    /// 已注册的安装监控订阅 ID（未前缀化的插件内 ID）。
-    installation: BTreeSet<String>,
-    /// 已注册的窗口焦点订阅 ID（未前缀化的插件内 ID）。
-    focus: BTreeSet<String>,
-}
-
 /// 将插件的 `host/*` RPC 调用分发给本地的 PluginHandle。
 pub(crate) struct TauriHostCallHandler {
     pub(crate) host_api: Arc<HostApi>,
@@ -70,8 +55,6 @@ pub(crate) struct TauriHostCallHandler {
     /// 宿主 → 插件事件推送通道。由 plugin-host 在进程 spawn 后注入（重启覆盖）；
     /// None 表示进程未就绪或已卸载，此时不推送事件（订阅/定时器注册返回错误）。
     event_sink: RwLock<Option<Arc<dyn PluginEventSink>>>,
-    /// 本处理器为该插件登记的订阅 ID（卸载时用于注销）。
-    subscriptions: RwLock<Subscriptions>,
 }
 
 impl TauriHostCallHandler {
@@ -91,7 +74,6 @@ impl TauriHostCallHandler {
             app_handle,
             i18n,
             event_sink: RwLock::new(None),
-            subscriptions: RwLock::new(Subscriptions::default()),
         }
     }
 
@@ -491,14 +473,12 @@ impl HostCallHandler for TauriHostCallHandler {
                     }
                 });
                 handle.register_hotkey_callback(&p.id, p.filter, callback);
-                self.subscriptions.write().hotkey.insert(p.id);
                 Ok(Value::Null)
             }
             host::HOTKEY_UNSUBSCRIBE => {
                 let p: HotkeyUnsubscribeParams = from_value(params)
                     .map_err(|e| JsonRpcError::new(codes::INVALID_PARAMS, e.to_string()))?;
                 handle.unregister_hotkey_callback(&p.id);
-                self.subscriptions.write().hotkey.remove(&p.id);
                 Ok(Value::Null)
             }
             host::INSTALLATION_SUBSCRIBE => {
@@ -516,14 +496,12 @@ impl HostCallHandler for TauriHostCallHandler {
                     }
                 });
                 handle.register_installation_callback(&p.id, callback);
-                self.subscriptions.write().installation.insert(p.id);
                 Ok(Value::Null)
             }
             host::INSTALLATION_UNSUBSCRIBE => {
                 let p: InstallationUnsubscribeParams = from_value(params)
                     .map_err(|e| JsonRpcError::new(codes::INVALID_PARAMS, e.to_string()))?;
                 handle.unregister_installation_callback(&p.id);
-                self.subscriptions.write().installation.remove(&p.id);
                 Ok(Value::Null)
             }
             host::FOCUS_SUBSCRIBE => {
@@ -541,14 +519,12 @@ impl HostCallHandler for TauriHostCallHandler {
                     }
                 });
                 handle.register_focus_callback(&p.id, callback);
-                self.subscriptions.write().focus.insert(p.id);
                 Ok(Value::Null)
             }
             host::FOCUS_UNSUBSCRIBE => {
                 let p: FocusUnsubscribeParams = from_value(params)
                     .map_err(|e| JsonRpcError::new(codes::INVALID_PARAMS, e.to_string()))?;
                 handle.unregister_focus_callback(&p.id);
-                self.subscriptions.write().focus.remove(&p.id);
                 Ok(Value::Null)
             }
             // 查询宿主当前界面语言（如 "zh-Hans"），插件按需本地化动态文本。
@@ -635,19 +611,11 @@ impl HostCallHandler for TauriHostCallHandler {
     /// 在插件句柄注销（HostApi::unregister）之前调用。
     fn detach_event_sink(&self) {
         *self.event_sink.write() = None;
-        let subs = std::mem::take(&mut *self.subscriptions.write());
+        // 回调归属只在 HostApi 登记，卸载时按插件前缀一次性回收。
+        self.host_api.unregister_plugin_callbacks(&self.plugin_id);
         let Some(handle) = self.host_api.get_plugin_handle(&self.plugin_id) else {
             return;
         };
-        for id in subs.hotkey {
-            handle.unregister_hotkey_callback(&id);
-        }
-        for id in subs.installation {
-            handle.unregister_installation_callback(&id);
-        }
-        for id in subs.focus {
-            handle.unregister_focus_callback(&id);
-        }
         // 取消该插件的全部定时器（不影响其他插件）。
         let handle = handle.clone();
         tauri::async_runtime::spawn(async move {

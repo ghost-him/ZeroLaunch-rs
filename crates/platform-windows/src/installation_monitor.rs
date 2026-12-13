@@ -244,6 +244,10 @@ impl InstallationMonitor for WindowsInstallationMonitor {
         self.callbacks.remove(id);
     }
 
+    fn unregister_callbacks_with_prefix(&self, prefix: &str) {
+        self.callbacks.retain(|id, _| !id.starts_with(prefix));
+    }
+
     fn update_watch_paths(&self, paths: Vec<String>) {
         *self.watch_paths.lock() = paths;
     }

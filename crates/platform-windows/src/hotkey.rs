@@ -336,6 +336,10 @@ impl HotkeyManager for WindowsHotkeyManager {
     fn unregister_callback(&self, id: &str) {
         self.callbacks.remove(id);
     }
+
+    fn unregister_callbacks_with_prefix(&self, prefix: &str) {
+        self.callbacks.retain(|id, _| !id.starts_with(prefix));
+    }
 }
 
 fn matches_filter(filter: &HotkeyEventFilter, event: &HotkeyEvent) -> bool {

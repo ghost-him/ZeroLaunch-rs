@@ -120,6 +120,22 @@ impl HostApi {
         self.handles.remove(plugin_id);
     }
 
+    /// 注销指定插件的全部推送回调（按键/安装/焦点）。
+    /// 参数：plugin_id - 插件 ID，按注册时使用的 `{plugin_id}:` 前缀匹配。
+    /// 说明：插件进程卸载/崩溃时调用；幂等，重复调用不会影响其他插件的回调。
+    pub(crate) fn unregister_plugin_callbacks(&self, plugin_id: &str) {
+        let prefix = format!("{}:", plugin_id);
+        self.platform
+            .hotkey_manager
+            .unregister_callbacks_with_prefix(&prefix);
+        self.platform
+            .installation_monitor
+            .unregister_callbacks_with_prefix(&prefix);
+        self.platform
+            .focus_monitor
+            .unregister_callbacks_with_prefix(&prefix);
+    }
+
     /// 更新图标缓存目录路径（宿主级操作，不暴露给插件）。
     /// 参数：new_icon_cache_dir - 新的图标文件缓存目录路径。
     /// 返回：成功返回 Ok(())，失败返回 HostApiError。

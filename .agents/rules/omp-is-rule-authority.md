@@ -36,6 +36,12 @@ description: "规则与技能的唯一权威在 .omp/ — 新增或改动规则/
 
    脚本幂等、无第三方依赖、只重写自己生成的产物，检查输出的规则数 / 技能数与源文件一致即完成。该副本的**失效点**是权威源变更，**触发者**就是这一步——不跑脚本，Antigravity 侧看到的永远是旧规则。
 
+## 规则正文只写约束本身
+
+- 只写：约束结论、正例/反例、适用边界与例外。
+- 不写：规则演化过程、历史背景、调查经过、经验教训、变更记录；需要追溯时查 Git 与 issue。
+- 规则是给 agent 的执行指令，不是档案或设计文档。
+
 ## 两侧如何生效
 
 - 规则与 `AGENTS.md`：脚本生成 `.agents/rules/*.md`（`trigger: glob` 及其 `globs` 由原 TTSR `scope` 的括号内容推导）并重写 `.agents/AGENTS.md`。`.agents/rules/` 是 Antigravity 标准发现路径，flat scan 自动加载，无需 manifest；生成物带 `GENERATED` 标记，禁止手改。

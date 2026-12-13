@@ -28,6 +28,9 @@ pub trait InstallationMonitor: Send + Sync {
     /// 参数：id - 回调标识。
     fn unregister_callback(&self, id: &str);
 
+    /// 注销所有 ID 以 prefix 开头的回调（插件卸载时按 `{plugin_id}:` 前缀统一回收）。
+    fn unregister_callbacks_with_prefix(&self, prefix: &str);
+
     /// 更新监控路径列表。
     /// 参数：paths - 要监控的目录路径列表（为空时平台实现应回退到默认路径）。
     fn update_watch_paths(&self, paths: Vec<String>);

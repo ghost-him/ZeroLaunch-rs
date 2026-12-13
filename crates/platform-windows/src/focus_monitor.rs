@@ -64,4 +64,8 @@ impl FocusMonitor for WindowsFocusMonitor {
     fn unregister_callback(&self, id: &str) {
         self.callbacks.remove(id);
     }
+
+    fn unregister_callbacks_with_prefix(&self, prefix: &str) {
+        self.callbacks.retain(|id, _| !id.starts_with(prefix));
+    }
 }

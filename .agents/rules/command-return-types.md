@@ -24,6 +24,5 @@ description: "IPC 命令返回类型约定 — 必须用命名结构体，禁止
 - 已知例外（返回值形状由动态 schema 或组件定义决定）：
   - `config_get_settings` — 返回值由组件的 schema 定义，形状不固定
   - `config_execute_action` — 每个组件可定义自己的 action 结果类型
-  - `inspector_get_state` — 调试工具，输出随 is_debug_mode 和插件状态变化
   - 简单标量（`String` / `usize` 等原始值）— 如 `config_get_version -> Result<String, BridgeError>`、`bridge_get_system_theme -> Result<String, BridgeError>`；命名结构体约束针对对象载荷，简单标量不适用
 - 以上 exception 列表中的命令同样受 trace_id 规范约束，exception 仅豁免上面这条形状要求

@@ -233,8 +233,6 @@ pub fn run() {
             // 资源管理
             crate::commands::resource::resource_get,
             crate::commands::resource::resource_upload,
-            // Plugin Inspector
-            crate::commands::inspector::inspector_get_state,
             // 搜索准确率统计
             crate::commands::stats::stats_get_search_accuracy,
             crate::commands::stats::stats_export_search_accuracy,

@@ -13,7 +13,7 @@ description: "前端类型安全 — IPC 类型按同域成组声明在 contract
 # 前端类型安全
 
 - IPC 类型声明在两处，按「同域成组」归属，**禁止**把同一域的类型拆到两个文件：
-  - `bridge/contract.ts` — 被多个模块/视图复用的跨域类型（搜索会话、配置 schema、Plugin Inspector、Debug Tools、help_ask 等）
+  - `bridge/contract.ts` — 被多个模块/视图复用的跨域类型（搜索会话、配置 schema、Debug Tools、help_ask 等）
   - `bridge/commands.ts` — 与命令函数同址的命令载荷类型（`BridgeError`、`PluginInfo`、`PluginManifest`、`MarketRepo`、`MarketCardMeta`、`MarketPackagePreview`、`MarketListResult`、`CliInfo`）
   - 判据：类型若依赖 `commands.ts` 本地声明的类型（如 `MarketCardMeta` 依赖 `PluginManifest`），或仅被单一视图消费，留在 `commands.ts`——`contract.ts` 不 import `commands.ts`，搬过去会造出两文件互相 `import type`（类型循环）
 - 两种归属的字段名都 **必须** 与 Rust 字段级 `#[serde(rename = "camelCaseKey")]` 逐字对齐

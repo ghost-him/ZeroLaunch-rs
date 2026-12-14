@@ -478,18 +478,17 @@ impl SessionDispatcher {
         }
     }
     /// 组装路由响应：`current == false`（过期/未就绪）时 `evaluate_query` 已给出空响应；
-    /// 会话代际与归属照常回填（过期丢弃仍回填插件 id，供 Inspector 归属可观测）。
+    /// 会话代际照常回填。
     pub(super) fn routed_from(&self, mut evaluated: EvaluatedQuery) -> RoutedQuery {
         // 面板 provider key 在路由源头统一规范化：UI/CLI/面板查询得到同一契约值。
-        if let Some(owner) = evaluated.owner.clone() {
+        if let Some(owner) = &evaluated.owner {
             if let QueryResponse::CustomPanel { panel_type, .. } = &mut evaluated.response {
-                *panel_type = self.normalize_panel_type(&owner, panel_type);
+                *panel_type = self.normalize_panel_type(owner, panel_type);
             }
         }
         RoutedQuery {
             response: evaluated.response,
             generation: self.current_generation(),
-            plugin_id: evaluated.owner,
         }
     }
 
@@ -499,7 +498,7 @@ impl SessionDispatcher {
     /// 四条路径：空查询且有固定项 → 宿主固定面板；空查询且有认领插件 → 插件面板
     /// （交回时回落传统语义）；空查询且关闭常驻结果框 → 结束会话；其余 → 求值后写入会话投影。
     /// 参数：trace_id - 追踪标识；query - 查询。
-    /// 返回：路由响应（含会话代际与归属）。
+    /// 返回：路由响应（含会话代际）。
     pub async fn route_query_ui(
         &self,
         trace_id: &str,
@@ -533,7 +532,6 @@ impl SessionDispatcher {
                 return Ok(RoutedQuery {
                     response: QueryResponse::Empty,
                     generation: self.current_generation(),
-                    plugin_id: None,
                 });
             }
         }

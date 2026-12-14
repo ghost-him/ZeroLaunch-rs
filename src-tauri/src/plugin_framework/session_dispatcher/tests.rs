@@ -767,7 +767,7 @@ async fn route_query_panel_is_readonly_direct_call() {
         search_term: String::new(),
         confirm: true,
     };
-    let routed = dispatcher
+    dispatcher
         .route_query_panel("trace-1", &query, "test.=")
         .await
         .expect("面板直调应成功");
@@ -777,11 +777,6 @@ async fn route_query_panel_is_readonly_direct_call() {
     assert_eq!(search_term, "hello world", "search_term 应为输入小写化");
     assert_eq!(raw_query, "HeLLo WoRLd", "raw_query 应保持原文");
     assert!(!confirm, "面板直调 confirm 必须固定 false");
-    assert_eq!(
-        routed.plugin_id.as_deref(),
-        Some("test.="),
-        "响应应回填插件 id"
-    );
     assert_eq!(
         dispatcher.current_view_str(),
         "none",
@@ -842,7 +837,7 @@ async fn route_query_ui_routes_trigger_and_enters_session() {
         search_term: "= 1+1".to_string(),
         confirm: true,
     };
-    let routed = dispatcher
+    dispatcher
         .route_query_ui("trace-1", &query)
         .await
         .expect("触发词路由应成功");
@@ -852,7 +847,6 @@ async fn route_query_ui_routes_trigger_and_enters_session() {
     assert_eq!(search_term, "1+1", "search_term 应为剥离触发词后的内容");
     assert_eq!(raw_query, "= 1+1", "raw_query 保持原文");
     assert!(confirm, "触发词路由应透传 confirm");
-    assert_eq!(routed.plugin_id.as_deref(), Some("test.="));
     assert_eq!(
         dispatcher.current_view_str(),
         "plugin_panel",
@@ -875,7 +869,6 @@ async fn route_query_ui_without_plugin_falls_back_to_search() {
         .await
         .expect("默认搜索应成功");
     assert!(matches!(routed.response, QueryResponse::Empty));
-    assert_eq!(routed.plugin_id, None);
 }
 
 /// UI 入口的行内参数投影：响应为 InlineParam 时写入行内参数子状态与展示形态
@@ -1002,11 +995,6 @@ async fn route_query_ui_stale_query_discarded_without_overwriting_projection() {
     assert!(
         matches!(slow.response, QueryResponse::Empty),
         "慢查询已过期应丢弃结果"
-    );
-    assert_eq!(
-        slow.plugin_id.as_deref(),
-        Some("test.="),
-        "过期丢弃仍回填插件 id"
     );
     assert_eq!(
         active_plugin_id(&dispatcher),
@@ -1747,7 +1735,6 @@ async fn empty_ui_query_routes_to_claiming_plugin() {
         }
         other => panic!("空查询应由认领插件接管，实际: {:?}", other),
     }
-    assert_eq!(routed.plugin_id.as_deref(), Some("test.empty"));
     assert_eq!(
         active_plugin_id(&dispatcher),
         Some("test.empty".to_string()),
@@ -1773,7 +1760,6 @@ async fn empty_claim_empty_falls_back_when_home_disabled() {
         matches!(routed.response, QueryResponse::Empty),
         "交回后应返回空响应"
     );
-    assert_eq!(routed.plugin_id, None);
     assert_eq!(active_plugin_id(&dispatcher), None, "交回后应结束会话");
     assert_eq!(dispatcher.current_view_str(), "none");
 }
@@ -1814,12 +1800,11 @@ async fn nonempty_query_ignores_empty_claim() {
         search_term: "hello".to_string(),
         confirm: false,
     };
-    let routed = dispatcher
+    dispatcher
         .route_query_ui("trace-1", &query)
         .await
         .expect("非空查询应成功");
 
-    assert_eq!(routed.plugin_id, None, "非空输入不得路由到认领插件");
     assert_eq!(active_plugin_id(&dispatcher), None);
 }
 
@@ -1842,7 +1827,6 @@ async fn panel_mode_claim_is_ignored() {
         matches!(routed.response, QueryResponse::Empty),
         "面板形态不得认领空查询"
     );
-    assert_eq!(routed.plugin_id, None);
 }
 
 /// 禁用的认领插件不参与路由（回落传统语义）。
@@ -1862,7 +1846,6 @@ async fn disabled_claim_is_ignored() {
         matches!(routed.response, QueryResponse::Empty),
         "禁用插件不得认领空查询"
     );
-    assert_eq!(routed.plugin_id, None);
 }
 
 /// 多插件认领时按 (priority, plugin_id) 裁决（与触发词路由同一确定性规则）。
@@ -1879,16 +1862,12 @@ async fn empty_claim_priority_wins() {
     dispatcher.register_plugin(low.clone(), low.metadata_arc(), true);
     dispatcher.register_plugin(high.clone(), high.metadata_arc(), true);
 
-    let routed = dispatcher
+    dispatcher
         .route_query_ui("trace-1", &empty_query())
         .await
         .expect("空查询应成功");
 
-    assert_eq!(
-        routed.plugin_id.as_deref(),
-        Some("test.a"),
-        "优先级数值小者胜出"
-    );
+    assert_eq!(active_plugin_id(&dispatcher), Some("test.a".to_string()));
 }
 
 /// 宿主固定面板：有固定项时空查询渲染面板（会话归属为保留字，不进注册表）。
@@ -1920,10 +1899,6 @@ async fn pinned_panels_render_on_empty_query() {
         other => panic!("空查询应渲染固定面板，实际: {:?}", other),
     }
     assert_eq!(
-        routed.plugin_id.as_deref(),
-        Some(pinned_panel::PINNED_PANEL_OWNER)
-    );
-    assert_eq!(
         active_plugin_id(&dispatcher),
         Some(pinned_panel::PINNED_PANEL_OWNER.to_string())
     );
@@ -1944,14 +1919,14 @@ async fn pinned_panels_take_precedence_over_claim() {
     let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_panel("test.empty"));
     dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
 
-    let routed = dispatcher
+    dispatcher
         .route_query_ui("trace-1", &empty_query())
         .await
         .expect("空查询应成功");
 
     assert_eq!(
-        routed.plugin_id.as_deref(),
-        Some(pinned_panel::PINNED_PANEL_OWNER)
+        active_plugin_id(&dispatcher),
+        Some(pinned_panel::PINNED_PANEL_OWNER.to_string())
     );
 }
 
@@ -1972,12 +1947,15 @@ async fn pinned_panels_all_filtered_falls_back_to_claim() {
     let plugin = Arc::new(TriggerStubPlugin::with_empty_claim_panel("test.empty"));
     dispatcher.register_plugin(plugin.clone(), plugin.metadata_arc(), true);
 
-    let routed = dispatcher
+    dispatcher
         .route_query_ui("trace-1", &empty_query())
         .await
         .expect("空查询应成功");
 
-    assert_eq!(routed.plugin_id.as_deref(), Some("test.empty"));
+    assert_eq!(
+        active_plugin_id(&dispatcher),
+        Some("test.empty".to_string())
+    );
 }
 
 /// 右键固定：写入配置并去重（同目标返回既有下标，不重复追加）。

@@ -24,7 +24,7 @@
           <n-button size="small" @click="init">{{ $t('settings.saveFailed') }}</n-button>
         </div>
         
-        <!-- Plugin Inspector -->
+        <!-- Debug Tools -->
         <DebugView v-else-if="selectedId === 'category_debug'" />
 
         <!-- Unified plugin management (builtin + third-party) -->

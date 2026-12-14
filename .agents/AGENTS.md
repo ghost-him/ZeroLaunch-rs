@@ -40,7 +40,7 @@ builtin_plugin/     → 内置插件实现
 plugin_framework/   → 插件框架（SessionDispatcher, Registry, PluginManager, zlplugin:// 协议）
 plugin_market/      → 插件市场（GitHub topic 仓库发现 / release 解析 / 插件包下载）
 cli_server/         → 本地 HTTP API 服务器（axum）
-commands/           → IPC 命令（bridge, config, plugin, plugin_market, resource, inspector, cli, help, clipboard, i18n, debug）
+commands/           → IPC 命令（bridge, config, plugin, plugin_market, resource, cli, help, clipboard, i18n, debug）
 state/              → AppState 定义
 utils/              → 通用工具
 logging.rs          → 日志初始化
@@ -61,7 +61,6 @@ logging.rs          → 日志初始化
 | ConfigManager       | `src-tauri/src/core/config/manager.rs`                             |
 | HostApi + Builder   | `src-tauri/src/sdk.rs`                                             |
 | 内置组件注册表      | `src-tauri/src/plugin_framework/builtin_registry.rs`              |
-| Plugin Inspector    | `src-tauri/src/plugin_framework/inspector.rs`（始终编译，无 cargo feature） |
 | 插件市场            | `src-tauri/src/plugin_market/service.rs` + `src-tauri/src/commands/plugin_market.rs` |
 | PluginHostManager   | `crates/plugin-host/src/manager.rs`                                |
 | 第三方插件加载器    | `src-tauri/src/plugin_framework/manager.rs`                       |
@@ -79,8 +78,6 @@ logging.rs          → 日志初始化
 插件管理（`plugin_` 前缀，9个）：`plugin_list`, `plugin_get_manifest`, `plugin_get_detail`, `plugin_install_local`, `plugin_inspect_package`, `plugin_reload`, `plugin_uninstall`, `plugin_set_enabled`, `plugin_get_logs`
 
 插件市场（`market_` 前缀，5个）：`market_list`, `market_get_meta`, `market_install`, `market_preview_package`, `market_discard_preview`
-
-检查器（`inspector_` 前缀，1个）：`inspector_get_state`
 
 调试工具（`debug_` 前缀，6个）：`debug_test_search_time`, `debug_test_index_time`, `debug_get_search_keys`, `debug_search_detail`, `debug_copy_search_detail`, `debug_get_agent_traces`
 
@@ -215,7 +212,6 @@ builtin_plugin/
 plugin_framework/
 ├── builtin_registry.rs   ← inventory 自动发现与注册编排器
 ├── component_registry.rs ← 搜索流水线组件类型注册表（DataSource/KeywordOptimizer/SearchEngine/ScoreBooster/KeywordInjector 注册与查找）
-├── inspector.rs          ← Plugin Inspector 调试面板（始终编译，录制开关由 is_debug_mode 运行时控制）
 ├── candidate_filter.rs   ← 排除规则过滤（采集末端对全部数据源与插件候选统一生效）
 ├── plugin_wake_executor.rs ← 沉浸式插件面板候选的确认执行器（经 ExecutorRegistry 解析，执行即唤醒面板）
 ├── session_dispatcher/   ← 会话调度（mod/routing/execution/session/cache/tests 子模块）

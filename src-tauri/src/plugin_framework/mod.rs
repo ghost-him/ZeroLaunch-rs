@@ -4,7 +4,6 @@ mod candidate_pipeline;
 pub mod component_registry;
 mod executor_registry;
 pub mod host_handler;
-pub mod inspector;
 pub mod plugin_info;
 pub(crate) mod plugin_installer;
 pub mod plugin_manager;

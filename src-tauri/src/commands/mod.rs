@@ -9,7 +9,6 @@ pub mod help;
 pub mod i18n;
 mod icon_events;
 pub mod icon_gallery;
-pub mod inspector;
 pub mod log_export;
 pub mod path;
 pub mod plugin;

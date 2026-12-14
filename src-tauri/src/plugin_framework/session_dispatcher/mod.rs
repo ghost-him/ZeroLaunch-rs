@@ -98,18 +98,16 @@ impl fmt::Display for SessionDispatcherError {
 
 impl std::error::Error for SessionDispatcherError {}
 
-/// 路由查询结果 —— 响应 + 会话代际 + 会话归属。
+/// 路由查询结果 —— 响应 + 会话代际。
 ///
 /// `generation` 随响应下发（双通道代际同步，见设计 §5.4），供前端更新
-/// `currentGeneration` 并在后续确认时回传校验；`plugin_id` 供 Inspector 可观测。
+/// `currentGeneration` 并在后续确认时回传校验。
 #[derive(Debug)]
 pub struct RoutedQuery {
     /// 展示响应。
     pub response: QueryResponse,
     /// 路由完成后的会话代际。
     pub generation: u64,
-    /// 实际处理本次查询的会话归属（None = 宿主默认搜索）。
-    pub plugin_id: Option<String>,
 }
 
 /// 查询求值结果（无会话副作用）——由 `evaluate_query` 产出，供三个查询入口消费。

@@ -21,13 +21,6 @@ description: "插件系统总览：inventory 自动注册、Configurable 生命�
 - `ConfigEntry` 配合 `ConfigComponentFactory` 用于纯配置组件（仅实现 `Configurable`，无其他领域 trait）
 - 新增组件的步骤：在对应目录创建 .rs 文件 → 实现 trait → 添加 `inventory::submit!` 块 → `cargo build` 即自动生效
 
-## Plugin Inspector
-
-- 开发用调试面板，**始终编译**，录制开关由 `AppState::is_debug_mode()` 运行时控制
-- 后端：`plugin_framework/inspector.rs` 维护 ring buffer (容量 200)，记录每次 `bridge_query` 的 trace_id、raw_query、mode、耗时
-IPC：`inspector_get_state` 返回已注册组件清单 + 最近查询日志
-- 前端：设置页 > 插件检查器 tab，包含组件清单表格、查询日志
-
 ## Configurable 生命周期
 
 配置变更遵循 5 步流水线：校验（validate_settings）→ 写入（apply_settings）→ 副作用（on_settings_changed）→ 广播 ConfigEvent → 持久化。

@@ -2,14 +2,13 @@ use crate::commands::bridge_error::{BridgeError, WithTraceId};
 use crate::commands::icon_events::schedule_icon_backfill;
 use crate::core::config::exclusion_settings::ExclusionKind;
 use crate::ensure_setting_window;
-use crate::plugin_framework::inspector::InspectedQueryEvent;
 use crate::plugin_framework::ResultActionDto;
 use crate::plugin_framework::{ConfirmOutcome, ConfirmRequest, HostView, PluginView};
 use crate::state::app_state::AppState;
 use crate::utils::data_url::to_data_url;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tracing::{debug, info};
 use zerolaunch_plugin_api::host::{CacheLevel, PluginHost};
 use zerolaunch_plugin_api::services::IconRequest;
@@ -240,7 +239,6 @@ pub async fn bridge_query(
         confirm,
     };
 
-    let query_start = std::time::Instant::now();
     // 面板查询走只读入口（直调指定插件）；否则走 UI 入口（唯一可改写会话的查询入口）。
     let routed = match panel_plugin_id.as_deref() {
         Some(plugin_id) => {
@@ -251,32 +249,6 @@ pub async fn bridge_query(
         None => session_dispatcher.route_query_ui(&trace_id, &query).await,
     }
     .with_trace_id(&trace_id)?;
-
-    // 录制查询事件到 Inspector（仅在调试模式开启时）
-    // 统一词表：空结果合并为 search（展示形态层面不区分 List/Empty）。
-    let (mode, result_count) = match &routed.response {
-        QueryResponse::List { results } => (HostView::Search.as_str(), results.len()),
-        QueryResponse::Empty => (HostView::Search.as_str(), 0),
-        QueryResponse::CustomPanel { .. } => (PluginView::Panel.as_str(), 1),
-        QueryResponse::InlineParam { .. } => (HostView::InlineParam.as_str(), 0),
-    };
-    if state.is_debug_mode() {
-        if let Some(inspector) = state.get_inspector() {
-            inspector.record(InspectedQueryEvent {
-                timestamp: chrono::Utc::now().to_rfc3339(),
-                trace_id: trace_id.clone(),
-                raw_query: raw_query.clone(),
-                mode: mode.to_string(),
-                result_count,
-                duration_ms: query_start.elapsed().as_millis() as u64,
-                owner_id: routed
-                    .plugin_id
-                    .clone()
-                    .unwrap_or_else(|| "default-search".to_string()),
-            });
-            let _ = state.get_main_handle().emit("inspector-state-updated", ());
-        }
-    }
 
     match routed.response {
         QueryResponse::List { results } => {

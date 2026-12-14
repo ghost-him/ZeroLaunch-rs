@@ -69,14 +69,6 @@ export function onCandidatesReady(callback: () => void): Promise<UnlistenFn> {
   })
 }
 
-export function onInspectorStateUpdated(
-  callback: () => void,
-): Promise<UnlistenFn> {
-  return listen('inspector-state-updated', () => {
-    callback()
-  })
-}
-
 /** 后端系统主题变化时推送（Tauri ThemeChanged 事件广播），供 system 模式跟随系统主题。 */
 export function onSystemThemeChanged(callback: (isDark: boolean) => void): Promise<UnlistenFn> {
   return listen<string>('system-theme-changed', (event) => {

@@ -36,7 +36,6 @@ use crate::core::resource::AppResourceService;
 use crate::core::search_accuracy::SearchAccuracyStats;
 use crate::core::storage::HostStorage;
 use crate::ensure_setting_window;
-use crate::plugin_framework::inspector::Inspector;
 use crate::plugin_framework::plugin_manager::PluginManager;
 use crate::sdk::HostApi;
 use crate::state::app_state::AppState;
@@ -273,9 +272,6 @@ pub(crate) async fn init_app_state(
         }),
     );
     info!("安装监控刷新回调已注册");
-
-    state.set_inspector(Arc::new(Inspector::new(200)));
-    info!("Plugin Inspector 已创建 (容量: 200，录制默认关闭)");
 
     // 创建 AppCommand 通道并初始化全局发送端。
     // 命令通道是应用基础设施（有且仅有一个消费者），使用全局 OnceLock 而非依赖注入——

@@ -23,7 +23,7 @@ description: "禁止在内部模块用 json! 手写 JSON；内部数据必须用
 
 只有「对外接口」可以在形状确实动态时直接处理 JSON，且必须限制在边界函数内：
 
-1. IPC 命令中形状由动态 schema 决定的既有例外：`config_get_settings`、`config_execute_action`、`inspector_get_state`。
+1. IPC 命令中形状由动态 schema 决定的既有例外：`config_get_settings`、`config_execute_action`。
 2. 插件 JSON-RPC 协议载荷（`plugin-protocol` / `plugin-host` 的 `params` / `result`），能力由第三方插件决定。
 3. 第三方 HTTP API 的请求 / 响应（如插件市场的 GitHub API）——解析后必须立刻转成强类型再进入内部。
 4. 测试中的期望值 / 夹具构造。

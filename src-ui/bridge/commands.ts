@@ -176,12 +176,6 @@ export function resourceUpload(filePath: string, resourceId: string, maxSize?: n
   return invokeCommand<string>('resource_upload', { payload: { filePath, resourceId, maxSize } })
 }
 
-// ---- Plugin Inspector ----
-
-export function inspectorGetState(): Promise<import('./contract').InspectorStateResponse> {
-  return invokeCommand('inspector_get_state')
-}
-
 // ---- Third-Party Plugin Management ----
 
 /** 插件运行状态（对应后端 PluginRuntimeState，snake_case 序列化）。 */

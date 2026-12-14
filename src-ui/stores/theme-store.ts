@@ -5,6 +5,11 @@ import { bridgeGetSystemTheme, configGetSettings } from '@/bridge/commands'
 import { onSystemThemeChanged } from '@/bridge/events'
 import { applyAppearanceSettings, extractPlaceholder } from '@/utils/appearance'
 
+/** 设置窗标记由 setting_window.html 的 data-window 属性提供。 */
+const IS_SETTINGS_WINDOW = document.documentElement.dataset.window === 'settings'
+/** 设置窗只应用配色与主题，不套用搜索窗的尺寸/字号变量。 */
+const APPEARANCE_OPTIONS = { applySearchMetrics: !IS_SETTINGS_WINDOW }
+
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type Locale = 'zh-Hans' | 'zh-Hant' | 'en'
 
@@ -31,7 +36,7 @@ export const useThemeStore = defineStore('theme', () => {
 
     // 主题切换时重新应用配色与背景图片 CSS 变量
     if (Object.keys(currentAppearanceSettings).length > 0) {
-      await applyAppearanceSettings(currentAppearanceSettings)
+      await applyAppearanceSettings(currentAppearanceSettings, APPEARANCE_OPTIONS)
     }
   }
 
@@ -60,7 +65,7 @@ export const useThemeStore = defineStore('theme', () => {
       // 应用外观 CSS 变量并同步响应式状态
       if (s) {
         currentAppearanceSettings = s
-        await applyAppearanceSettings(s)
+        await applyAppearanceSettings(s, APPEARANCE_OPTIONS)
         searchBarPlaceholder.value = extractPlaceholder(s)
       }
     } catch {
@@ -108,7 +113,7 @@ export const useThemeStore = defineStore('theme', () => {
 
     // 重新应用外观 CSS 变量并同步响应式状态（即使主题未变，配置字段也可能有变化）
     if (!themeChanged) {
-      await applyAppearanceSettings(settings)
+      await applyAppearanceSettings(settings, APPEARANCE_OPTIONS)
     }
     searchBarPlaceholder.value = extractPlaceholder(settings)
 

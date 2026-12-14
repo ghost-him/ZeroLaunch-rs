@@ -17,6 +17,7 @@ import {
 import type { PluginInfo, PluginDetail, PluginManifest, BridgeError } from '@/bridge/commands'
 import { useConfigStore } from '@/stores/config-store'
 import ComponentConfigLoader from '@/components/settings/ComponentConfigLoader.vue'
+import SettingsPageHeader from '@/components/settings/SettingsPageHeader.vue'
 import PluginIntroModal from '@/components/settings/PluginIntroModal.vue'
 import PluginPackageInfo from '@/components/settings/PluginPackageInfo.vue'
 
@@ -392,23 +393,24 @@ onMounted(() => {
 
 <template>
   <div ref="pageRoot" class="plugins-management">
-    <NSpace style="margin-bottom: 16px;" align="center">
-      <NText tag="h2" style="margin: 0;">{{ t('settings.thirdPartyPlugins.title') }}</NText>
-      <NButton type="primary" @click="handleChooseZip">
-        {{ t('settings.thirdPartyPlugins.installFromFile') }}
-      </NButton>
-      <NButton secondary @click="handleChooseDir">
-        {{ t('settings.thirdPartyPlugins.installFromDir') }}
-      </NButton>
-      <NButton secondary @click="showIntro = true">
-        {{ t('settings.thirdPartyPlugins.intro') }}
-      </NButton>
-    </NSpace>
+    <SettingsPageHeader :title="t('settings.thirdPartyPlugins.title')">
+      <template #actions>
+        <NButton type="primary" @click="handleChooseZip">
+          {{ t('settings.thirdPartyPlugins.installFromFile') }}
+        </NButton>
+        <NButton secondary @click="handleChooseDir">
+          {{ t('settings.thirdPartyPlugins.installFromDir') }}
+        </NButton>
+        <NButton secondary @click="showIntro = true">
+          {{ t('settings.thirdPartyPlugins.intro') }}
+        </NButton>
+      </template>
+    </SettingsPageHeader>
 
     <!-- 拖拽安装区（整页兜底投放：本页无字段级投放目标，拖入即走安装流程） -->
-    <div class="drop-zone" :class="{ dragging: isDragging }">
+    <div class="drop-zone" :class="{ dragging: isDragging, compact: rows.length > 0 }">
       <NText depth="3">{{ t('settings.thirdPartyPlugins.dropHint') }}</NText>
-      <NButton size="small" secondary @click="handleChooseZip">
+      <NButton v-if="!rows.length" size="small" secondary @click="handleChooseZip">
         {{ t('settings.thirdPartyPlugins.chooseFile') }}
       </NButton>
     </div>
@@ -721,7 +723,7 @@ onMounted(() => {
 .plugins-management {
   flex: 1;
   min-height: 0;
-  padding: 16px;
+  padding: 16px 24px 24px;
   overflow-y: auto;
 }
 
@@ -735,6 +737,14 @@ onMounted(() => {
   border: 1px dashed var(--border-color);
   border-radius: 8px;
   transition: border-color 0.2s, background-color 0.2s;
+}
+
+.drop-zone.compact {
+  flex-direction: row;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
 }
 
 .drop-zone.dragging {

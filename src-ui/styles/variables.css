@@ -30,6 +30,10 @@
   --font-size-lg: 16px;
   --font-size-xl: 22px;
 
+  /* 设置页专用字号：不随搜索窗外观配置变化，保证设置页自身排版稳定 */
+  --settings-page-title-size: 20px;
+  --settings-display-size: 32px;
+
   /* Font families — can be overridden by appearance config */
   --search-bar-font-family: inherit;
   --result-item-font-family: inherit;

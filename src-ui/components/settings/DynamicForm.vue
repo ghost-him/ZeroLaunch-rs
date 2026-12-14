@@ -1,8 +1,5 @@
 <template>
   <div ref="formRoot" class="dynamic-form">
-    <div class="form-header">
-      <h3>{{ resolveText(schema.componentName) }}</h3>
-    </div>
     <p class="form-desc" v-if="schema.componentDescription">{{ resolveText(schema.componentDescription) }}</p>
 
     <n-alert v-if="!schemaSupported" type="warning">
@@ -394,23 +391,12 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
-  padding: 16px 24px 0;
-}
-.form-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 4px;
-  flex-shrink: 0;
-}
-.form-header h3 {
-  font-size: var(--font-size-lg);
-  margin: 0;
+  padding: 8px 0 0;
 }
 .form-desc {
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   flex-shrink: 0;
 }
 .form-groups {

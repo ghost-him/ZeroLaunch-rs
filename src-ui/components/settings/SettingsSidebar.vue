@@ -22,8 +22,10 @@
 import { computed, ref } from 'vue'
 import { NMenu } from 'naive-ui'
 import type { MenuOption } from 'naive-ui'
+import { useI18n } from 'vue-i18n'
 import type { HelpNavigation } from '../../bridge/contract'
 import type { SidebarCategory } from '../../utils/settingsSidebar'
+import { SIDEBAR_GROUP_ORDER } from '../../utils/settingsSidebar'
 import { renderSidebarIcon } from './sidebarIcons'
 import SettingsSearch from './SettingsSearch.vue'
 
@@ -46,13 +48,24 @@ const emit = defineEmits<{
 }>()
 
 const searchRef = ref<SettingsSearchExpose | null>(null)
+const { t } = useI18n()
 
+/** 按分组顺序渲染菜单：分组标题取自 i18n，子项保持 buildSidebarItems 的顺序。 */
 const menuOptions = computed<MenuOption[]>(() => {
-  return props.sidebarItems.map(item => ({
-    label: item.label,
-    key: item.key,
-    icon: renderSidebarIcon(item.icon)
-  }))
+  return SIDEBAR_GROUP_ORDER
+    .map(group => ({
+      type: 'group' as const,
+      key: `group_${group}`,
+      label: t(`settings.sidebar.groups.${group}`),
+      children: props.sidebarItems
+        .filter(item => item.group === group)
+        .map(item => ({
+          label: item.label,
+          key: item.key,
+          icon: renderSidebarIcon(item.icon),
+        })),
+    }))
+    .filter(group => (group.children?.length ?? 0) > 0)
 })
 
 /** 转发搜索命中：分类切换与字段定位由设置页编排。 */

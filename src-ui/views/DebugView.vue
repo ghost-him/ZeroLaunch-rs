@@ -1,11 +1,16 @@
 <template>
   <div class="debug-view">
+    <SettingsPageHeader :title="t('settings.sidebar.debug')" />
     <DebugTools />
   </div>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import DebugTools from '../components/debug/DebugTools.vue'
+import SettingsPageHeader from '../components/settings/SettingsPageHeader.vue'
+
+const { t } = useI18n()
 </script>
 
 <style scoped>

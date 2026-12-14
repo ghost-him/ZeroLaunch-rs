@@ -1,5 +1,6 @@
 <template>
   <div class="stats-view">
+    <SettingsPageHeader :title="t('settings.sidebar.statistics')" />
     <div class="stats-shell">
       <n-spin v-if="loading" :size="24" class="stats-loading" />
 
@@ -37,6 +38,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingsPageHeader from '../components/settings/SettingsPageHeader.vue'
 import { NButton, NSpin, useMessage } from 'naive-ui'
 import {
   pickStatsExportPath,
@@ -127,8 +129,6 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
 }
 
 .stats-loading {
@@ -151,7 +151,7 @@ onUnmounted(() => {
 }
 
 .hero-value {
-  font-size: var(--font-size-xl);
+  font-size: var(--settings-display-size);
   font-weight: 600;
   color: var(--text-primary);
 }

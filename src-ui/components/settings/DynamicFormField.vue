@@ -73,11 +73,24 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const reveal = inject(FIELD_REVEAL_KEY, null)
 
-/** 字段跳转：确认未保存修改后切到目标组件所属分类。 */
+/**
+ * 解析字段链接的目标组件。
+ * 聊天模型 id 形如 `<provider>/<model>`；助手模型的固定链接指向 OpenAI，
+ * 当前模型属于 Ollama 时改投 Ollama 页签。
+ */
+function linkTargetComponent(): string {
+  const link = props.field.link
+  if (!link) return ''
+  if (link.component !== 'model-openai-config') return link.component
+  const model = typeof props.modelValue === 'string' ? props.modelValue.trim() : ''
+  return model.startsWith('ollama/') ? 'model-ollama-config' : link.component
+}
+
+/** 字段跳转：确认未保存修改后切到目标组件所属分类与页签。 */
 async function onLinkClick(): Promise<void> {
   const link = props.field.link
   if (!link || !reveal) return
-  await reveal.navigateToComponent(link.component)
+  await reveal.navigateToComponent(linkTargetComponent(), '')
 }
 
 /** 通过 schema 工具集中解析字段渲染器和不支持原因。 */

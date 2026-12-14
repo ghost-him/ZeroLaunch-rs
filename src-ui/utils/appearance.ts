@@ -15,20 +15,26 @@ type AppearanceSettings = Record<string, unknown>
 /**
  * 将外观配置映射为 CSS 变量并应用到 document.documentElement。
  * 仅设置 settings 中存在的 key；缺失 key 不修改 CSS 变量。
+ * 参数：options.applySearchMetrics - 是否应用搜索窗尺寸/字号变量（设置窗传 false，
+ *       避免搜索窗外观配置改变设置页自身排版；配色与背景仍应用）。
  */
-export async function applyAppearanceSettings(settings: AppearanceSettings): Promise<void> {
+export async function applyAppearanceSettings(
+  settings: AppearanceSettings,
+  options: { applySearchMetrics?: boolean } = {},
+): Promise<void> {
   const root = document.documentElement.style
   const isDark = document.documentElement.classList.contains('dark')
+  const applyMetrics = options.applySearchMetrics !== false
 
   // ---- 搜索栏 ----
-  if ('search_bar_height' in settings) {
+  if (applyMetrics && 'search_bar_height' in settings) {
     const h = asNum(settings.search_bar_height)
     root.setProperty('--search-bar-height', h + 'px')
     if ('search_bar_font_ratio' in settings) {
       root.setProperty('--font-size-xl', Math.round(h * asNum(settings.search_bar_font_ratio)) + 'px')
     }
   }
-  if ('search_bar_font_family' in settings) {
+  if (applyMetrics && 'search_bar_font_family' in settings) {
     root.setProperty('--search-bar-font-family', asStr(settings.search_bar_font_family) || 'inherit')
   }
   if ('search_bar_placeholder' in settings) {
@@ -49,7 +55,7 @@ export async function applyAppearanceSettings(settings: AppearanceSettings): Pro
   }
 
   // ---- 结果栏 ----
-  if ('result_item_height' in settings) {
+  if (applyMetrics && 'result_item_height' in settings) {
     const h = asNum(settings.result_item_height)
     root.setProperty('--result-item-height', h + 'px')
     if ('result_item_font_ratio' in settings) {
@@ -62,36 +68,36 @@ export async function applyAppearanceSettings(settings: AppearanceSettings): Pro
       root.setProperty('--result-item-icon-size', Math.round(h * asNum(settings.result_item_icon_ratio)) + 'px')
     }
   }
-  if ('result_item_font_family' in settings) {
+  if (applyMetrics && 'result_item_font_family' in settings) {
     root.setProperty('--result-item-font-family', asStr(settings.result_item_font_family) || 'inherit')
   }
-  if ('max_visible_results' in settings) {
+  if (applyMetrics && 'max_visible_results' in settings) {
     root.setProperty('--max-visible-results', String(Math.round(asNum(settings.max_visible_results))))
   }
-  if ('show_subtitle' in settings) {
+  if (applyMetrics && 'show_subtitle' in settings) {
     root.setProperty('--show-subtitle', settings.show_subtitle ? '1' : '0')
   }
 
   // ---- 底栏 ----
-  if ('footer_height' in settings) {
+  if (applyMetrics && 'footer_height' in settings) {
     const h = asNum(settings.footer_height)
     root.setProperty('--footer-height', h + 'px')
     if ('footer_font_ratio' in settings) {
       root.setProperty('--font-size-sm', Math.round(h * asNum(settings.footer_font_ratio)) + 'px')
     }
   }
-  if ('footer_font_family' in settings) {
+  if (applyMetrics && 'footer_font_family' in settings) {
     root.setProperty('--footer-font-family', asStr(settings.footer_font_family) || 'inherit')
   }
 
   // ---- 窗口 ----
-  if ('window_width' in settings) {
+  if (applyMetrics && 'window_width' in settings) {
     root.setProperty('--window-width', asNum(settings.window_width) + 'px')
   }
-  if ('window_corner_radius' in settings) {
+  if (applyMetrics && 'window_corner_radius' in settings) {
     root.setProperty('--window-corner-radius', asNum(settings.window_corner_radius) + 'px')
   }
-  if ('vertical_position_ratio' in settings) {
+  if (applyMetrics && 'vertical_position_ratio' in settings) {
     root.setProperty('--vertical-position-ratio', String(asNum(settings.vertical_position_ratio)))
   }
 

@@ -11,6 +11,11 @@
         </tr>
       </thead>
       <tbody>
+        <tr v-if="listValue.length === 0">
+          <td class="array-empty" :colspan="Math.max(1, subFields.length + (field.readOnly ? 0 : 1))">
+            {{ $t('common.empty') }}
+          </td>
+        </tr>
         <tr v-for="(_item, idx) in listValue" :key="idx">
           <td v-for="fd in subFields" :key="fd.key">
             <DynamicFormField
@@ -138,6 +143,11 @@ function onRemove(idx: number): void {
 .col-action {
   width: 50px;
   text-align: center;
+}
+.array-empty {
+  padding: 16px 8px;
+  text-align: center;
+  color: var(--text-secondary);
 }
 .table-path-row {
   display: flex;

@@ -12,6 +12,7 @@ import type { BridgeError } from '@/bridge/commands'
 import { compareVersions } from '@/utils/version'
 import PluginIntroModal from '@/components/settings/PluginIntroModal.vue'
 import PluginPackageInfo from '@/components/settings/PluginPackageInfo.vue'
+import SettingsPageHeader from '@/components/settings/SettingsPageHeader.vue'
 
 const { t } = useI18n()
 const message = useMessage()
@@ -122,10 +123,31 @@ const fetchedAtText = computed(() =>
   listInfo.value ? new Date(listInfo.value.fetchedAt * 1000).toLocaleString() : '',
 )
 
+/** 市场请求的前端超时上限：后端无响应时结束 loading 态并给出可重试错误。 */
+const MARKET_TIMEOUT_MS = 15_000
+
 /** 错误信息提取（BridgeError message + traceId）。 */
 function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message
   const err = e as BridgeError
   return err.message + (err.traceId ? ` (trace: ${err.traceId})` : '')
+}
+
+/** 给市场 IPC 请求加前端超时；超时只结束本次等待，不取消后端请求。 */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(t('settings.pluginMarket.timeout'))), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
 }
 
 /** 安装确认弹窗显隐：由 pendingInstall 派生（v-model 需可写引用，不能绑表达式）。 */
@@ -198,7 +220,7 @@ async function loadRepoMeta(fullName: string, force = false) {
   const previous = repoMeta.value[fullName]?.data ?? null
   repoMeta.value[fullName] = { loading: true, error: '', data: previous }
   try {
-    const data = await marketGetMeta(fullName, force)
+    const data = await withTimeout(marketGetMeta(fullName, force), MARKET_TIMEOUT_MS)
     repoMeta.value[fullName] = { loading: false, error: '', data }
   } catch (e) {
     repoMeta.value[fullName] = { loading: false, error: (e as BridgeError).message, data: null }
@@ -214,7 +236,7 @@ async function loadMarket(force = false) {
   loading.value = true
   loadError.value = null
   try {
-    const result = await marketList(force)
+    const result = await withTimeout(marketList(force), MARKET_TIMEOUT_MS)
     repos.value = result.repos
     listInfo.value = { fetchedAt: result.fetchedAt, staleReason: result.staleReason }
     for (const repo of result.repos) void loadRepoMeta(repo.fullName, force)
@@ -300,21 +322,22 @@ onMounted(() => {
 
 <template>
   <div class="plugin-market">
-    <NSpace style="margin-bottom: 8px;" align="center">
-      <NText tag="h2" style="margin: 0;">{{ t('settings.pluginMarket.title') }}</NText>
-      <NButton secondary size="small" :loading="loading" @click="loadMarket(true)">
-        {{ t('settings.pluginMarket.refresh') }}
-      </NButton>
-      <NButton secondary size="small" @click="showIntro = true">
-        {{ t('settings.thirdPartyPlugins.intro') }}
-      </NButton>
-      <NButton secondary size="small" @click="openRepo(MARKET_TOPIC_URL)">
-        {{ t('settings.pluginMarket.viewOnGithub') }}
-      </NButton>
-    </NSpace>
-    <NText depth="3" style="display: block; margin-bottom: 16px;">
-      {{ t('settings.pluginMarket.subtitle') }}
-    </NText>
+    <SettingsPageHeader
+      :title="t('settings.pluginMarket.title')"
+      :description="t('settings.pluginMarket.subtitle')"
+    >
+      <template #actions>
+        <NButton secondary size="small" :loading="loading" @click="loadMarket(true)">
+          {{ t('settings.pluginMarket.refresh') }}
+        </NButton>
+        <NButton secondary size="small" @click="showIntro = true">
+          {{ t('settings.thirdPartyPlugins.intro') }}
+        </NButton>
+        <NButton secondary size="small" @click="openRepo(MARKET_TOPIC_URL)">
+          {{ t('settings.pluginMarket.viewOnGithub') }}
+        </NButton>
+      </template>
+    </SettingsPageHeader>
     <NText v-if="listInfo" depth="3" style="display: block; margin-bottom: 8px;">
       {{ t('settings.pluginMarket.lastUpdated', { time: fetchedAtText }) }}
     </NText>
@@ -325,8 +348,11 @@ onMounted(() => {
     <div v-if="loading && repos.length === 0" class="market-state">
       <NSpin />
     </div>
-    <div v-else-if="loadError" class="market-state">
+    <div v-else-if="loadError" class="market-state market-error">
       <NText type="error">{{ loadError }}</NText>
+      <NButton size="small" :loading="loading" @click="loadMarket(true)">
+        {{ t('settings.retry') }}
+      </NButton>
     </div>
     <NEmpty
       v-else-if="repos.length === 0"
@@ -510,7 +536,7 @@ onMounted(() => {
 .plugin-market {
   flex: 1;
   min-height: 0;
-  padding: 16px;
+  padding: 16px 24px 24px;
   overflow-y: auto;
 }
 
@@ -519,6 +545,11 @@ onMounted(() => {
   display: flex;
   justify-content: center;
   align-items: center;
+}
+
+.market-error {
+  flex-direction: column;
+  gap: 12px;
 }
 
 .repo-list {

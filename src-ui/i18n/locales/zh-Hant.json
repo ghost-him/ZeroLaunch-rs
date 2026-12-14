@@ -10,6 +10,7 @@
     "selectItem": "選擇一個項目",
     "confirm": "確定",
     "notAvailable": "—",
+    "empty": "暫無內容",
     "secondsShort": "秒",
     "ready": "就緒",
     "open": "開啟",
@@ -139,7 +140,14 @@
       "iconGallery": "圖標",
       "debug": "除錯工具",
       "about": "關於",
-      "assistant": "問 AI"
+      "assistant": "問 AI",
+      "groups": {
+        "basic": "基礎",
+        "search": "搜尋與資料",
+        "ai": "AI",
+        "extension": "擴充",
+        "info": "資訊"
+      }
     },
     "searchBar": {
       "placeholder": "搜尋設定項…",
@@ -428,7 +436,8 @@
       "refresh": "重新整理",
       "lastUpdated": "最後更新：{time}",
       "refreshFailedUsingCache": "重新整理失敗，顯示快取資料：{reason}",
-      "empty": "暫無可用插件",
+      "timeout": "請求逾時，請檢查網路後重試",
+      "empty": "暫無可用外掛",
       "install": "安裝",
       "viewOnGithub": "在 GitHub 上檢視",
       "installSuccess": "插件安裝成功",
@@ -529,7 +538,7 @@
         "searchBar": "搜尋欄",
         "resultList": "結果列表",
         "footer": "底欄",
-        "window": "視窗",
+        "window": "視窗尺寸",
         "colorsLight": "淺色配色",
         "colorsDark": "深色配色",
         "background": "背景圖片"

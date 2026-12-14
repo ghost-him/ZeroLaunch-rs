@@ -104,6 +104,6 @@ watch(revealTarget, focusTargetTab, { immediate: true })
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: 16px;
+  padding-top: 8px;
 }
 </style>

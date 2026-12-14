@@ -23,8 +23,8 @@
             </n-icon>
           </div>
           <div class="item-info">
-            <span class="item-name">{{ resolveText(item.componentName) }}</span>
-            <span class="item-id">{{ item.componentId }}</span>
+            <span class="item-name" :title="resolveText(item.componentName)">{{ resolveText(item.componentName) }}</span>
+            <span class="item-id" :title="item.componentId">{{ item.componentId }}</span>
           </div>
           <div class="item-toggle" @click.stop>
             <n-switch

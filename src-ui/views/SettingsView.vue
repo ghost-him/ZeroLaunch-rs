@@ -1,9 +1,5 @@
 <template>
   <div class="settings-view">
-    <div class="settings-header">
-      <h2>{{ $t('settings.title') }}</h2>
-    </div>
-
     <div class="settings-body">
       <SettingsSidebar
         v-if="!loading"
@@ -21,7 +17,7 @@
         </div>
         <div v-else-if="loadErr" class="error-state">
           <n-text type="error">{{ loadErr }}</n-text>
-          <n-button size="small" @click="init">{{ $t('settings.saveFailed') }}</n-button>
+          <n-button size="small" @click="init">{{ $t('settings.retry') }}</n-button>
         </div>
         
         <!-- Debug Tools -->
@@ -196,17 +192,23 @@ function requestReveal(componentId: string, fieldKey: string): boolean {
 }
 
 /**
- * 字段跳转：切到目标组件所属分类，不定位具体字段。
+ * 字段跳转：切到目标组件所属分类，并请求切到该组件页签。
  * 存在未保存修改时先确认丢弃，取消则留在当前分类。
- * 参数：componentId - 目标组件 id。
+ * 参数：componentId - 目标组件 id；fieldKey - 可选字段 key（空串表示只定位到组件）。
  * 返回：是否找到可显示该组件的分类。
  */
-async function navigateToComponent(componentId: string): Promise<boolean> {
+async function navigateToComponent(componentId: string, fieldKey = ''): Promise<boolean> {
   const category = categoryByComponent.value.get(componentId)
   if (!category) return false
   if (category.key !== selectedId.value && !await unsavedChanges.confirmDiscard()) return false
-  clearReveal()
   selectedId.value = category.key
+  // 设置揭示目标：CategoryViewTabs 据此切到组件页签，DynamicForm 负责滚动与消费。
+  revealTarget.value = { componentId, fieldKey }
+  if (revealTimer) clearTimeout(revealTimer)
+  revealTimer = setTimeout(() => {
+    revealTimer = null
+    revealTarget.value = null
+  }, REVEAL_TTL_MS)
   return true
 }
 
@@ -308,23 +310,6 @@ onUnmounted(() => {
   color: var(--text-color);
 }
 
-.settings-header {
-  flex-shrink: 0;
-  height: 48px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border-color);
-  background-color: var(--bg-color-secondary);
-}
-
-.settings-header h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
 .settings-body {
   flex: 1;
   display: flex;
@@ -342,6 +327,7 @@ onUnmounted(() => {
 
 .category-header {
   padding: 16px 24px 0;
+  flex-shrink: 0;
 }
 
 .category-header h3 {
@@ -350,14 +336,16 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
+/* 滚动所有权归内容区（DynamicForm.form-groups / 管道列表与详情），
+   本层只负责裁剪，符合项目 flex 填充规范。 */
 .category-scroll-area {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
-  padding: 16px 24px 0;
+  overflow: hidden;
+  padding: 12px 24px 0;
 }
 
 .loading-state,

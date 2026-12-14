@@ -34,7 +34,6 @@
       :bordered="false"
       :single-line="false"
       size="small"
-      :max-height="400"
     />
 
     <n-empty v-else-if="!searching" :description="$t('search.noResults')" />

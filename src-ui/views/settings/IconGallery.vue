@@ -1,5 +1,6 @@
 <template>
   <div class="icon-gallery">
+    <SettingsPageHeader :title="t('settings.sidebar.iconGallery')" />
     <NTabs
       class="icon-gallery-tabs"
       :value="activeTab"
@@ -36,8 +37,8 @@
                     </NIcon>
                     <div class="icon-gallery-meta">
                       <div class="icon-gallery-name">{{ entry.name }}</div>
-                      <div class="icon-gallery-source">
-                        {{ entry.source || t('settings.iconGalleryPage.embeddedIcon') }}
+                      <div class="icon-gallery-source" :title="entry.source">
+                        {{ entry.source ? sourceLabel(entry.source) : t('settings.iconGalleryPage.embeddedIcon') }}
                       </div>
                     </div>
                   </div>
@@ -85,6 +86,7 @@ import {
 } from 'naive-ui'
 import { Globe } from 'lucide-vue-next'
 import ComponentConfigLoader from '@/components/settings/ComponentConfigLoader.vue'
+import SettingsPageHeader from '@/components/settings/SettingsPageHeader.vue'
 import type { ComponentInfo } from '@/bridge/contract'
 import { iconGalleryList, iconGalleryRetryAll } from '@/bridge/commands'
 import type { IconGalleryEntry, IconGalleryList } from '@/bridge/commands'
@@ -99,6 +101,21 @@ const props = defineProps<{ components: ComponentInfo[] }>()
 
 const { t } = useI18n()
 const message = useMessage()
+
+/** 图标来源展示：路径只保留文件名，网址只保留主机名，完整值放在 title 里。 */
+function sourceLabel(source: string): string {
+  const trimmed = source.trim()
+  if (!trimmed) return ''
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return new URL(trimmed).hostname
+    } catch {
+      return trimmed
+    }
+  }
+  const parts = trimmed.split(/[\\/]/)
+  return parts[parts.length - 1] || trimmed
+}
 /** 设置助手跳转器：目标为图标覆盖组件时切到对应页签。 */
 const reveal = inject(FIELD_REVEAL_KEY, null)
 const unsavedChanges = inject(UNSAVED_CHANGES_KEY, null)
@@ -211,14 +228,15 @@ onUnmounted(() => {
 .icon-gallery {
   flex: 1;
   min-height: 0;
-  padding: 16px;
+  padding: 16px 24px 24px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
 }
 
 .icon-gallery-tabs {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }

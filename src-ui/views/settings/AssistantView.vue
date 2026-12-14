@@ -241,7 +241,7 @@ onMounted(async () => {
 }
 .assistant-toolbar h3 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--settings-page-title-size);
   font-weight: 600;
 }
 .assistant-subtitle {

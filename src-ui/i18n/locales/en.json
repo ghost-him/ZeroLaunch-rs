@@ -10,6 +10,7 @@
     "selectItem": "Select an item",
     "confirm": "Confirm",
     "notAvailable": "—",
+    "empty": "Nothing here yet",
     "secondsShort": "s",
     "ready": "Ready",
     "open": "Open",
@@ -139,7 +140,14 @@
       "iconGallery": "Icons",
       "debug": "Debug Tools",
       "about": "About",
-      "assistant": "Ask AI"
+      "assistant": "Ask AI",
+      "groups": {
+        "basic": "Basic",
+        "search": "Search & Data",
+        "ai": "AI",
+        "extension": "Extensions",
+        "info": "Info"
+      }
     },
     "searchBar": {
       "placeholder": "Search settings…",
@@ -428,6 +436,7 @@
       "refresh": "Refresh",
       "lastUpdated": "Last updated: {time}",
       "refreshFailedUsingCache": "Refresh failed, showing cached data: {reason}",
+      "timeout": "Request timed out. Check your network and retry.",
       "empty": "No plugins available",
       "install": "Install",
       "viewOnGithub": "View on GitHub",
@@ -529,7 +538,7 @@
         "searchBar": "Search Bar",
         "resultList": "Result List",
         "footer": "Footer",
-        "window": "Window",
+        "window": "Window Size",
         "colorsLight": "Light Colors",
         "colorsDark": "Dark Colors",
         "background": "Background Image"

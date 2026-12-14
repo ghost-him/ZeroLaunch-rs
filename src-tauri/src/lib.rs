@@ -389,7 +389,8 @@ pub(crate) fn ensure_setting_window(
     .focused(false)
     // 开启拖放以支持「第三方插件管理」页拖拽安装插件（webview 级 onDragDropEvent 接收真实路径）
     .drag_and_drop(true)
-    .inner_size(1150.0, 650.0)
+    .inner_size(1150.0, 720.0)
+    .min_inner_size(900.0, 600.0)
     .build()
     .map_err(|e| SettingsWindowError {
         message: e.to_string(),

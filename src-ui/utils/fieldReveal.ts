@@ -16,10 +16,11 @@ export interface FieldRevealAccessor {
    */
   request: (componentId: string, fieldKey: string) => boolean
   /**
-   * 跳到目标组件所在的设置分类（不定位具体字段），存在未保存修改时先确认丢弃。
-   * 返回是否找到了可显示该组件的分类。
+   * 跳到目标组件所在的设置分类并切到该组件页签，存在未保存修改时先确认丢弃。
+   * 参数：componentId - 目标组件；fieldKey - 可选字段 key（空串表示只定位到组件）。
+   * 返回：是否找到可显示该组件的分类。
    */
-  navigateToComponent: (componentId: string) => Promise<boolean>
+  navigateToComponent: (componentId: string, fieldKey?: string) => Promise<boolean>
   /** 消费并清除当前揭示目标：消费方完成定位后调用，避免页面重进时重复滚动。 */
   consume: () => void
 }

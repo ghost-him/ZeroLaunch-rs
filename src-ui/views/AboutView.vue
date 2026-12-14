@@ -198,8 +198,6 @@ onMounted(async () => {
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
 }
 
 .about-hero {
@@ -230,7 +228,7 @@ onMounted(async () => {
 
 .about-name {
   margin: 0;
-  font-size: var(--font-size-xl);
+  font-size: var(--settings-display-size);
   font-weight: 600;
   line-height: 1.2;
   color: var(--text-color);

@@ -300,7 +300,9 @@ impl HostApi {
     // ===== 按键监听服务 =====
 
     /// 应用按键配置。
-    /// 先校验全部新快捷键，再以新集合替换现有注册（注册失败时恢复旧注册），设置双击 Ctrl 状态。
+    /// 先校验全部新快捷键，再以新集合替换现有注册（注册失败时恢复旧注册），设置双击 Ctrl 状态，
+    /// 最后启动事件分发器：注册与分发在同一入口完成，任何调用方（启动加载、设置保存、
+    /// 托盘重新注册、游戏模式恢复）都不会留下「OS 已注册热键但无分发器」的状态。
     /// 参数：config - 按键配置。
     /// 返回：成功返回 Ok(())，失败返回 HostApiError。
     pub async fn apply_hotkey_config(&self, config: &HotkeyConfig) -> Result<(), HostApiError> {
@@ -323,6 +325,7 @@ impl HostApi {
             .hotkey_manager
             .set_double_ctrl_enabled(config.double_ctrl_enabled)
             .await?;
+        self.platform.hotkey_manager.start_listening().await?;
         Ok(())
     }
 
@@ -343,20 +346,6 @@ impl HostApi {
             .set_double_ctrl_enabled(false)
             .await?;
         Ok(())
-    }
-
-    /// 初始化按键监听。
-    /// 将已注册的回调注入到 HotkeyManager，开始接收按键事件。
-    /// 返回：成功返回 Ok(())，失败返回 HostApiError。
-    pub async fn init_hotkey_listening(&self) -> Result<(), HostApiError> {
-        self.platform.hotkey_manager.start_listening().await
-    }
-
-    /// 检查快捷键是否正在监听。
-    /// 参数：无。
-    /// 返回：正在监听返回 true。
-    pub fn is_hotkey_listening(&self) -> bool {
-        self.platform.hotkey_manager.is_listening()
     }
 
     // ===== 安装监控服务 =====
@@ -1199,6 +1188,28 @@ mod tests {
         assert_eq!(hotkey.prefixes(), expected);
         assert_eq!(installation.prefixes(), expected);
         assert_eq!(focus.prefixes(), expected);
+    }
+
+    /// 应用热键配置必须同时启动事件分发器，否则热键能被系统触发但没有任何回调接收。
+    #[tokio::test]
+    async fn apply_hotkey_config_starts_listening() {
+        let hotkey = Arc::new(StubHotkeyManager::default());
+        let mut platform = mock_platform_services();
+        platform.hotkey_manager = hotkey.clone();
+        let api = test_host_api(platform);
+        assert!(!api.platform.hotkey_manager.is_listening());
+
+        api.apply_hotkey_config(&HotkeyConfig {
+            hotkeys: Vec::new(),
+            double_ctrl_enabled: false,
+        })
+        .await
+        .expect("应用空热键配置应成功");
+
+        assert!(
+            api.platform.hotkey_manager.is_listening(),
+            "应用配置后事件分发器必须已启动"
+        );
     }
 
     /// 缓存清理必须走与读写相同的路径校验，越界 domain 直接拒绝。

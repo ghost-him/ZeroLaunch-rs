@@ -345,17 +345,11 @@ impl Configurable for HotkeyConfigComponent {
         // 异步应用快捷键配置到 HostApi
         let host_api = self.host_api.clone();
         tauri::async_runtime::spawn(async move {
+            // apply 内部同时注册热键并启动事件分发器（单一入口，失败时整体不生效）
             if let Err(e) = host_api.apply_hotkey_config(&hotkey_config).await {
                 warn!("应用快捷键配置失败: {}", e);
             } else {
                 info!("快捷键配置已成功应用");
-
-                // 首次应用时启动监听
-                if !host_api.is_hotkey_listening() {
-                    if let Err(e) = host_api.init_hotkey_listening().await {
-                        warn!("启动快捷键监听失败: {}", e);
-                    }
-                }
             }
         });
     }

@@ -7,7 +7,7 @@ use std::path::Path;
 use async_trait::async_trait;
 use dashmap::DashMap;
 use parking_lot::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -320,10 +320,14 @@ impl AutoStartManager for StubAutoStartManager {
 
 // ===== 热键管理 =====
 
-/// 按键管理器桩：记录收到的前缀注销调用，供宿主卸载路径断言。
+/// 按键管理器桩：记录收到的前缀注销调用与监听启动状态，供宿主路径断言。
 #[derive(Default)]
 pub struct StubHotkeyManager {
+    /// 收到的 `unregister_callbacks_with_prefix` 前缀（按调用顺序）。
     prefixes: Mutex<Vec<String>>,
+    /// 事件分发器是否已启动：`start_listening` 置真、`stop_listening` 置假。
+    /// 用于断言「应用热键配置后分发器必须就绪」。
+    listening: AtomicBool,
 }
 
 impl StubHotkeyManager {
@@ -348,13 +352,15 @@ impl HotkeyManager for StubHotkeyManager {
         Ok(())
     }
     async fn start_listening(&self) -> Result<(), HostApiError> {
+        self.listening.store(true, Ordering::Relaxed);
         Ok(())
     }
     async fn stop_listening(&self) -> Result<(), HostApiError> {
+        self.listening.store(false, Ordering::Relaxed);
         Ok(())
     }
     fn is_listening(&self) -> bool {
-        false
+        self.listening.load(Ordering::Relaxed)
     }
     fn register_callback(&self, _id: &str, _filter: HotkeyEventFilter, _callback: HotkeyCallback) {}
     fn unregister_callback(&self, _id: &str) {}

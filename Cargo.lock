@@ -8549,7 +8549,7 @@ dependencies = [
 
 [[package]]
 name = "zerolaunch-cli"
-version = "1.5.11"
+version = "1.5.12"
 dependencies = [
  "anyhow",
  "clap",
@@ -8563,7 +8563,7 @@ dependencies = [
 
 [[package]]
 name = "zerolaunch-platform-windows"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "arboard",
@@ -8606,7 +8606,7 @@ dependencies = [
 
 [[package]]
 name = "zerolaunch-plugin-api"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "async-trait",
  "bincode-next",
@@ -8622,7 +8622,7 @@ dependencies = [
 
 [[package]]
 name = "zerolaunch-plugin-host"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8676,7 +8676,7 @@ dependencies = [
 
 [[package]]
 name = "zerolaunch-rs"
-version = "1.5.11"
+version = "1.5.12"
 dependencies = [
  "anyhow",
  "async-openai",

@@ -223,7 +223,7 @@ export function widgetToArrayUiKind(widget: WidgetHint | null): ArrayUiKind {
 }
 
 /** 字段渲染器类别，供 DynamicFormField 统一分派。 */
-export type FieldRendererKind = 'text' | 'number' | 'boolean' | 'select' | 'multiselect' | 'color' | 'path' | 'image' | 'font' | 'hotkey' | 'array' | 'object'
+export type FieldRendererKind = 'text' | 'number' | 'boolean' | 'select' | 'multiselect' | 'color' | 'path' | 'image' | 'font' | 'hotkey' | 'candidate' | 'array' | 'object'
 
 /** 字段 schema/widget 组合的基础分派结果。 */
 export interface FieldRenderInfo {
@@ -299,9 +299,9 @@ export function getFieldRenderInfo(field: FieldConfig): FieldRenderInfo {
         ? { kind: 'array', schemaType: schema.type, widgetKind, error: null }
         : { kind: null, schemaType: schema.type, widgetKind, error: 'unsupportedWidget' }
     case 'object':
-      return !widget
-        ? { kind: 'object', schemaType: schema.type, widgetKind, error: null }
-        : { kind: null, schemaType: schema.type, widgetKind, error: 'unsupportedWidget' }
+      if (!widget) return { kind: 'object', schemaType: schema.type, widgetKind, error: null }
+      if (widget.kind === 'candidate') return { kind: 'candidate', schemaType: schema.type, widgetKind, error: null }
+      return { kind: null, schemaType: schema.type, widgetKind, error: 'unsupportedWidget' }
     default:
       return { kind: null, schemaType: String(schema), widgetKind, error: 'unknownSchema' }
   }
@@ -589,4 +589,49 @@ export function fieldDefToConfig(fd: FieldDef, parentReadOnly = false): FieldCon
     sensitive: fd.sensitive,
     drop: null,
   }
+}
+
+// ── 候选项选择器（candidate widget） ──
+
+/** 候选项选择值 — 键名与 `hotkey-config.quick_launch[].candidate` 的存储形状一致（snake_case）。 */
+export interface CandidateSelection {
+  /** 候选项展示名 */
+  name: string
+  /** 执行目标 JSON（ExecutionTarget 序列化） */
+  target_json: string
+}
+
+/** 候选搜索返回的单条选项（candidate-registry 的 search_candidates 结果）。 */
+export interface CandidatePickOption {
+  /** 候选项展示名 */
+  name: string
+  /** 执行目标 JSON（ExecutionTarget 序列化） */
+  targetJson: string
+}
+
+/** 从设置值解析候选选择；缺失或非法值回退为空选择。 */
+export function parseCandidateSelection(value: unknown): CandidateSelection {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return { name: '', target_json: '' }
+  }
+  const record = value as Record<string, unknown>
+  return {
+    name: typeof record.name === 'string' ? record.name : '',
+    target_json: typeof record.target_json === 'string' ? record.target_json : '',
+  }
+}
+
+/** 解析候选搜索 action 的返回值；过滤缺少展示名或执行目标 JSON 的条目。 */
+export function parseCandidateSearchResults(value: unknown): CandidatePickOption[] {
+  if (!Array.isArray(value)) return []
+  const options: CandidatePickOption[] = []
+  for (const item of value) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    const name = record.name
+    const targetJson = record.targetJson
+    if (typeof name !== 'string' || typeof targetJson !== 'string' || targetJson.length === 0) continue
+    options.push({ name, targetJson })
+  }
+  return options
 }

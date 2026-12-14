@@ -4,7 +4,9 @@ use super::*;
 use crate::core::parameter::TemplateParser;
 use std::time::Instant;
 use tracing::{error, info};
-use zerolaunch_plugin_api::{CandidateId, ExecutionContext, ExecutionError, PluginContext};
+use zerolaunch_plugin_api::{
+    CandidateId, ExecutionContext, ExecutionError, ExecutionTarget, PluginContext,
+};
 
 use super::super::session_state::{ActiveSession, HostView, SessionOwner};
 use crate::builtin_plugin::executor::{ACTION_ACTIVATE_WINDOW, ACTION_EXECUTE};
@@ -332,6 +334,29 @@ impl SessionDispatcher {
             }
         }
         result
+    }
+
+    /// 全局快捷启动入口 —— 直接执行一个执行目标，不依赖活动会话与候选缓存。
+    ///
+    /// 供 hotkey-config 的快捷启动绑定使用：候选项目标在配置保存时已快照为
+    /// `ExecutionTarget`，触发时直接复用公共执行尾段（唤醒改写、执行器解析、失败回退）。
+    /// 参数：target - 待执行目标；display_name - 日志与通知用展示名。
+    /// 返回：Ok(()) 或执行错误文本。
+    pub async fn execute_quick_launch(
+        &self,
+        target: ExecutionTarget,
+        display_name: &str,
+    ) -> Result<(), String> {
+        let exec_ctx = ExecutionContext {
+            target,
+            display_name: display_name.to_string(),
+            user_args: Vec::new(),
+            parameter_snapshot: self.parameter_snapshot.lock().clone(),
+            locale: self.current_locale(),
+        };
+        self.execute_with_context(&exec_ctx, ACTION_EXECUTE, Instant::now(), "quick-launch")
+            .await
+            .map_err(|error| error.0)
     }
 
     /// 执行器直调公共尾段：唤醒改写 → 解析执行 → 唤醒失败回退。

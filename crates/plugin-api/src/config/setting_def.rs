@@ -98,6 +98,11 @@ pub enum WidgetHint {
         #[serde(rename = "requireModifier", default)]
         require_modifier: bool,
     },
+    /// 候选项选择器 — 从宿主已索引的候选项中选择一个执行目标。
+    /// 配合 object schema 使用，值为 `{ name, target_json }`；数据来源由字段的
+    /// data action（candidate-registry 的 search_candidates）声明。
+    #[serde(rename = "candidate")]
+    Candidate,
     /// 普通列表编辑器（默认的数组 UI）。
     #[serde(rename = "list")]
     List,

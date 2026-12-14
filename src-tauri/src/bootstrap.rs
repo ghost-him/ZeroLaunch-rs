@@ -6,7 +6,9 @@
 
 use crate::builtin_plugin::config::auto_refresh_config::AutoRefreshSettings;
 use crate::builtin_plugin::config::general_config::GeneralSettings;
-use crate::builtin_plugin::config::hotkey_config::{settings_to_hotkey_config, HotkeySettings};
+use crate::builtin_plugin::config::hotkey_config::{
+    parse_hotkey_string, quick_launch_bindings, settings_to_hotkey_config, HotkeySettings,
+};
 use crate::builtin_plugin::config::window_behavior_config::{
     WindowBehaviorSettings, WINDOW_BEHAVIOR_CONFIG_ID,
 };
@@ -20,7 +22,7 @@ use tauri::{App, Emitter, Manager};
 use tracing::{debug, info, warn};
 use zerolaunch_platform_windows::{exe_dir, windows_platform_services};
 use zerolaunch_plugin_api::host::PluginSdkConfig;
-use zerolaunch_plugin_api::services::hotkey::types::HotkeyEventFilter;
+use zerolaunch_plugin_api::services::hotkey::types::{HotkeyEvent, HotkeyEventFilter};
 use zerolaunch_plugin_api::services::storage::storage_service::StorageService;
 use zerolaunch_plugin_api::PluginContext;
 
@@ -654,7 +656,7 @@ pub(crate) async fn init_plugin_system(
         config_manager.get_all_components().len(),
     );
 
-    // 注册快捷键回调：按下全局快捷键时切换搜索栏显示/隐藏
+    // 注册快捷键回调：搜索栏快捷键切换显示/隐藏，快捷启动绑定直接执行候选项
     info!("正在注册快捷键回调（search_bar_toggle）...");
     let core_handle_for_hotkey = state.get_core_handle();
     let state_for_hotkey = state.clone();
@@ -665,7 +667,7 @@ pub(crate) async fn init_plugin_system(
             debug!("收到快捷键事件: {:?}", event);
             let state = state_for_hotkey.clone();
             tauri::async_runtime::spawn(async move {
-                toggle_search_bar(&state).await;
+                handle_hotkey_event(&state, event).await;
             });
         }),
     );
@@ -762,6 +764,59 @@ pub(crate) async fn init_plugin_system(
         config_manager.get_all_components().len()
     );
     builtin_component_ids
+}
+
+/// 处理全局快捷键事件：双击 Ctrl / 搜索栏快捷键切换搜索栏，快捷启动绑定直接执行候选项。
+///
+/// 配置在事件到达时读取，保存配置与回调注册之间的时序因此无需协调。
+/// 参数：state - 应用状态；event - 平台分发的按键事件。
+async fn handle_hotkey_event(state: &Arc<AppState>, event: HotkeyEvent) {
+    let hotkey = match event {
+        HotkeyEvent::DoubleCtrl => {
+            toggle_search_bar(state).await;
+            return;
+        }
+        HotkeyEvent::GlobalHotkey(hotkey) => hotkey,
+    };
+
+    let settings = state
+        .get_config_manager()
+        .get_settings("hotkey-config")
+        .and_then(|v| match serde_json::from_value::<HotkeySettings>(v) {
+            Ok(settings) => Some(settings),
+            Err(e) => {
+                warn!(error = %e, "反序列化 hotkey-config 失败，忽略本次快捷键");
+                None
+            }
+        })
+        .unwrap_or_default();
+
+    if parse_hotkey_string(&settings.open_search_bar).is_some_and(|matched| matched == hotkey) {
+        toggle_search_bar(state).await;
+        return;
+    }
+
+    let Some(binding) = quick_launch_bindings(&settings)
+        .into_iter()
+        .find(|binding| binding.hotkey == hotkey)
+    else {
+        debug!("快捷键未匹配任何动作: {:?}", hotkey);
+        return;
+    };
+
+    info!("快捷启动: '{}' ({:?})", binding.name, binding.target);
+    if let Err(e) = state
+        .get_session_dispatcher()
+        .execute_quick_launch(binding.target, &binding.name)
+        .await
+    {
+        // 启动器不常驻可见窗口，失败反馈只能走系统通知（与 bridge_confirm 一致）。
+        warn!(name = %binding.name, error = %e, "快捷启动执行失败");
+        state
+            .get_host_api()
+            .notify("ZeroLaunch", &format!("快捷启动失败: {e}"))
+            .await;
+    }
 }
 
 /// 切换搜索栏显示/隐藏（全局快捷键与托盘双击共用）。

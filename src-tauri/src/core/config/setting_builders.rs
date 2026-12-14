@@ -180,6 +180,35 @@ impl SchemaBuilder {
         )
     }
 
+    /// 创建候选项选择字段（object + Candidate widget）。
+    ///
+    /// 值为 `{ name, target_json }`：前端从 data action 声明的候选来源中选择，
+    /// 后端解析 `target_json` 还原执行目标。两个子属性仅用于 schema 校验，界面不渲染。
+    pub fn candidate(key: &str, label: &str, desc: &str) -> Self {
+        let properties = BTreeMap::from([
+            ("name".to_string(), SchemaNode::string()),
+            ("target_json".to_string(), SchemaNode::string()),
+        ]);
+        let ui = vec![
+            hidden_child_ui("name", "name"),
+            hidden_child_ui("target_json", "target_json"),
+        ];
+        Self::new(
+            key,
+            label,
+            desc,
+            SchemaNode {
+                kind: SchemaKind::Object {
+                    properties,
+                    ui,
+                    required: BTreeSet::new(),
+                },
+                default: None,
+            },
+            WidgetHint::Candidate,
+        )
+    }
+
     /// 要求快捷键必须包含至少一个修饰键（全局快捷键使用）。
     /// 前端据此拒绝录制单键，后端校验同样拒绝无修饰键的全局快捷键。
     pub fn require_modifier(mut self) -> Self {
@@ -827,6 +856,27 @@ impl SchemaBuilder {
         self.build()
     }
 }
+/// 构造对象字段中不可见的子属性 UI 元数据（仅用于 schema 完整性校验，界面不渲染）。
+fn hidden_child_ui(key: &str, label: &str) -> FieldUiMetadata {
+    FieldUiMetadata {
+        pointer: format!("/{key}"),
+        label: label.to_string(),
+        description: String::new(),
+        note: None,
+        group: None,
+        order: 0,
+        visible: false,
+        read_only: false,
+        sensitive: false,
+        visible_when: None,
+        widget: None,
+        action: None,
+        detail_action: None,
+        drop: None,
+        link: None,
+    }
+}
+
 /// 将 PrimitiveType 转换为数组 item schema 及对应 itemWidget。
 fn primitive_schema(item: PrimitiveType) -> (SchemaNode, WidgetHint) {
     match item {

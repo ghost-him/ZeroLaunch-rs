@@ -246,6 +246,8 @@
     "imageUploadSuccess": "Image uploaded",
     "fontFollowSystem": "Follow system",
     "fontLoadFailed": "Failed to load font list",
+    "candidatePlaceholder": "Search indexed candidates",
+    "candidateLoadFailed": "Failed to load candidates",
     "hotkeyPressToRecord": "Press a key combination…",
     "hotkeyPlaceholder": "Click then press keys to record",
     "hotkeyNeedModifier": "A global hotkey must include Ctrl / Alt / Shift / Win",
@@ -1098,6 +1100,19 @@
           "label": "Double-click Ctrl to open",
           "desc": "When enabled, quickly double-pressing Ctrl opens the search bar",
           "note": "Coexists with the \"Open search bar\" hotkey, neither affects the other"
+        },
+        "quick_launch": {
+          "label": "Quick launch",
+          "desc": "Bind a global hotkey to a candidate: pressing it launches the target without opening the search bar",
+          "note": "Candidates come from the current index; each hotkey must differ from \"Open search bar\" and the other entries"
+        },
+        "quick_launch_hotkey": {
+          "label": "Hotkey",
+          "desc": "Click then press a key combination to record it; at least one modifier is required"
+        },
+        "quick_launch_candidate": {
+          "label": "Candidate",
+          "desc": "Search the indexed candidates and pick the target to launch"
         }
       }
     },

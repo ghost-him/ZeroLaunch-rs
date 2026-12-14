@@ -24,6 +24,9 @@ struct CandidateSummary {
     /// 目标类型（Path, App 等）
     #[serde(rename = "targetType")]
     target_type: String,
+    /// 执行目标的 JSON 序列化（ExecutionTarget），供快捷启动等配置直接快照目标
+    #[serde(rename = "targetJson")]
+    target_json: String,
     /// 图标 base64 data URL（如 "data:image/webp;base64,..."，回退路径可能为 PNG）
     #[serde(rename = "icon")]
     icon: String,
@@ -144,6 +147,7 @@ impl Configurable for CandidateRegistryConfig {
                         name: c.name,
                         target: c.target.payload().to_string(),
                         target_type: c.target.target_type().as_str().to_string(),
+                        target_json: serde_json::to_string(&c.target).unwrap_or_default(),
                         icon: icon_url,
                         icon_request_json: serde_json::to_string(&c.icon).unwrap_or_default(),
                     });

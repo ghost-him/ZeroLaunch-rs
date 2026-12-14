@@ -54,6 +54,7 @@ import ArrayField from './fields/ArrayField.vue'
 import ImageField from './fields/ImageField.vue'
 import FontField from './fields/FontField.vue'
 import HotkeyField from './fields/HotkeyField.vue'
+import CandidateField from './fields/CandidateField.vue'
 import ObjectField from './fields/ObjectField.vue'
 import HelpTip from './HelpTip.vue'
 
@@ -108,6 +109,7 @@ const fieldComponent = computed<Component | null>(() => {
     case 'image': return ImageField
     case 'font': return FontField
     case 'hotkey': return HotkeyField
+    case 'candidate': return CandidateField
     case 'array': return ArrayField
     case 'object': return ObjectField
     default: return null

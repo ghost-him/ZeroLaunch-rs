@@ -246,6 +246,8 @@
     "imageUploadSuccess": "圖片已上傳",
     "fontFollowSystem": "跟隨系統",
     "fontLoadFailed": "字型清單載入失敗",
+    "candidatePlaceholder": "搜尋已索引的候選項",
+    "candidateLoadFailed": "候選項載入失敗",
     "hotkeyPressToRecord": "按下快速鍵組合…",
     "hotkeyPlaceholder": "點擊後按下快速鍵錄製",
     "hotkeyNeedModifier": "全域快速鍵需包含 Ctrl / Alt / Shift / Win",
@@ -1098,6 +1100,19 @@
           "label": "雙擊 Ctrl 開啟搜尋欄",
           "desc": "啟用後快速雙擊 Ctrl 可開啟搜尋欄",
           "note": "與「開啟搜尋欄」的快速鍵並存，互不影響"
+        },
+        "quick_launch": {
+          "label": "快速啟動",
+          "desc": "為候選項綁定全域快速鍵，按下後直接啟動，不開啟搜尋欄",
+          "note": "候選項清單來自目前已索引的候選項；快速鍵需與「開啟搜尋欄」及其他條目互不重複"
+        },
+        "quick_launch_hotkey": {
+          "label": "快速鍵",
+          "desc": "點擊後按下組合鍵錄製，需包含至少一個修飾鍵"
+        },
+        "quick_launch_candidate": {
+          "label": "候選項",
+          "desc": "從已索引的候選項中搜尋並選擇要啟動的目標"
         }
       }
     },

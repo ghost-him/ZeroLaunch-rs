@@ -22,7 +22,8 @@ description: "键盘快捷键规范 — 搜索窗口键盘处理集中在 useKey
 
 ## 插件唤醒热键（前端处理，不注册 OS 全局热键）
 
-- **OS 级快捷键只有一项职责：呼出/隐藏搜索栏**（`hotkey-config` 的 `open_search_bar`，含双击 Ctrl）。
+- **OS 级快捷键只有两类宿主职责**：呼出/隐藏搜索栏（`hotkey-config` 的 `open_search_bar`，含双击 Ctrl），
+  以及快捷启动（`hotkey-config` 的 `quick_launch`，按下直接执行绑定的候选项、不打开搜索栏）。
   插件声明的唤醒热键（`PluginMetadata.hotkey` / `PluginInfo.hotkey`）**禁止** 注册为
   OS 全局热键——搜索栏未唤起时按它必须无效（窗口未激活，前端收不到按键）
 - 插件唤醒热键在前端 `useKeyboardRouter.onKeyDown` 中匹配（`matchesKey`，与可配置键同格式契约），

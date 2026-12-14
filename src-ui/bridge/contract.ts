@@ -262,6 +262,7 @@ export type WidgetHint =
   | { kind: 'image'; accept: string[]; maxSize: number | null }
   | { kind: 'font'; action: string; component: string | null }
   | { kind: 'hotkey'; requireModifier: boolean }
+  | { kind: 'candidate' }
   | { kind: 'list' }
   | { kind: 'tags' }
   | { kind: 'table' }

@@ -246,6 +246,8 @@
     "imageUploadSuccess": "图片已上传",
     "fontFollowSystem": "跟随系统",
     "fontLoadFailed": "字体列表加载失败",
+    "candidatePlaceholder": "搜索已索引的候选项",
+    "candidateLoadFailed": "候选项加载失败",
     "hotkeyPressToRecord": "按下快捷键组合…",
     "hotkeyPlaceholder": "点击后按下快捷键录制",
     "hotkeyNeedModifier": "全局快捷键需包含 Ctrl / Alt / Shift / Win",
@@ -1098,6 +1100,19 @@
           "label": "双击 Ctrl 打开搜索栏",
           "desc": "启用后快速双击 Ctrl 可打开搜索栏",
           "note": "与「打开搜索栏」的快捷键并存，互不影响"
+        },
+        "quick_launch": {
+          "label": "快捷启动",
+          "desc": "为候选项绑定全局快捷键，按下后直接启动，不打开搜索栏",
+          "note": "候选项列表来自当前已索引的候选项；快捷键需与「打开搜索栏」及其他条目互不重复"
+        },
+        "quick_launch_hotkey": {
+          "label": "快捷键",
+          "desc": "点击后按下组合键录制，需包含至少一个修饰键"
+        },
+        "quick_launch_candidate": {
+          "label": "候选项",
+          "desc": "从已索引的候选项中搜索并选择要启动的目标"
         }
       }
     },

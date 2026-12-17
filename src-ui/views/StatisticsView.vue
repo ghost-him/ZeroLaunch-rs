@@ -14,8 +14,47 @@
         </section>
 
         <section class="stats-card">
-          <span class="card-label">{{ t('settings.statistics.lastCandidate') }}</span>
-          <span class="card-value">{{ data.lastIdentifier ?? t('settings.statistics.noRecord') }}</span>
+          <span class="card-label">{{ t('settings.statistics.errorRateLabel') }}</span>
+          <span class="card-value">{{ errorRateText }}</span>
+          <span class="card-hint">
+            {{ t('settings.statistics.misses', { miss: data.total - data.success, total: data.total }) }}
+          </span>
+        </section>
+
+        <section class="stats-card">
+          <span class="card-label">{{ t('settings.statistics.topLaunches') }}</span>
+          <ol v-if="data.topLaunches.length > 0" class="rank-list">
+            <li
+              v-for="(item, index) in data.topLaunches"
+              :key="`${item.candidate}-${index}`"
+              class="rank-row"
+            >
+              <span class="rank-index">{{ index + 1 }}</span>
+              <span class="rank-name" :title="item.candidate">{{ item.candidate }}</span>
+              <span class="rank-count">
+                {{ t('settings.statistics.launchCount', { count: item.count }) }}
+              </span>
+            </li>
+          </ol>
+          <span v-else class="card-hint">{{ t('settings.statistics.noRecord') }}</span>
+        </section>
+
+        <section class="stats-card">
+          <span class="card-label">{{ t('settings.statistics.topNonFirstLaunches') }}</span>
+          <ol v-if="data.topNonFirstLaunches.length > 0" class="rank-list">
+            <li
+              v-for="(item, index) in data.topNonFirstLaunches"
+              :key="`${item.candidate}-${index}`"
+              class="rank-row"
+            >
+              <span class="rank-index">{{ index + 1 }}</span>
+              <span class="rank-name" :title="item.candidate">{{ item.candidate }}</span>
+              <span class="rank-count">
+                {{ t('settings.statistics.launchCount', { count: item.count }) }}
+              </span>
+            </li>
+          </ol>
+          <span v-else class="card-hint">{{ t('settings.statistics.noNonFirstRecord') }}</span>
         </section>
 
         <section class="stats-card stats-card-row">
@@ -55,7 +94,12 @@ const message = useMessage()
 const loading = ref(true)
 const loadError = ref<string | null>(null)
 const exporting = ref(false)
-const data = ref<SearchAccuracySnapshot>({ total: 0, success: 0, lastIdentifier: null })
+const data = ref<SearchAccuracySnapshot>({
+  total: 0,
+  success: 0,
+  topLaunches: [],
+  topNonFirstLaunches: [],
+})
 
 /** 已收到实时推送：初次快照晚到时不得覆盖更新的事件数据。 */
 let liveReceived = false
@@ -66,6 +110,12 @@ let unlistenStats: (() => void) | null = null
 const accuracyText = computed(() => {
   if (data.value.total === 0) return '—'
   return `${((data.value.success / data.value.total) * 100).toFixed(1)}%`
+})
+
+/** 预测错误率：非首位启动次数占总成功启动次数的比例。 */
+const errorRateText = computed(() => {
+  if (data.value.total === 0) return '—'
+  return `${(((data.value.total - data.value.success) / data.value.total) * 100).toFixed(1)}%`
 })
 
 /** 读取统计快照；失败时保留空数据并展示错误文案。 */
@@ -199,6 +249,43 @@ onUnmounted(() => {
   font-size: var(--font-size-md);
   color: var(--text-primary);
   word-break: break-all;
+}
+
+.rank-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rank-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+}
+
+.rank-index {
+  min-width: 18px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rank-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-count {
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .stats-empty {

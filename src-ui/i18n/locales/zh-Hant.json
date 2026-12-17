@@ -199,7 +199,12 @@
     "statistics": {
       "accuracyLabel": "首位命中率",
       "hits": "首個候選項命中 {success} / {total} 次",
-      "lastCandidate": "最近一次啟動的候選項",
+      "errorRateLabel": "預測錯誤率",
+      "misses": "非首位啟動 {miss} / {total} 次",
+      "topLaunches": "最常啟動的軟體",
+      "topNonFirstLaunches": "預測錯誤排行（非首項）",
+      "launchCount": "{count} 次",
+      "noNonFirstRecord": "暫無非首位啟動記錄",
       "noRecord": "暫無記錄",
       "empty": "暫無統計資料：在搜尋中啟動候選項後開始累計",
       "loadFailed": "統計資料載入失敗：{message}",

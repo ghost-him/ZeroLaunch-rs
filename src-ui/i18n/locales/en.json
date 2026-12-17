@@ -199,7 +199,12 @@
     "statistics": {
       "accuracyLabel": "Top-1 accuracy",
       "hits": "First candidate hit {success} / {total} times",
-      "lastCandidate": "Last launched candidate",
+      "errorRateLabel": "Prediction error rate",
+      "misses": "Non-first launches {miss} / {total} times",
+      "topLaunches": "Most launched apps",
+      "topNonFirstLaunches": "Mis-predicted picks (non-first)",
+      "launchCount": "{count} launches",
+      "noNonFirstRecord": "No non-first launches yet",
       "noRecord": "No record yet",
       "empty": "No statistics yet: they accumulate as you launch candidates from search.",
       "loadFailed": "Failed to load statistics: {message}",

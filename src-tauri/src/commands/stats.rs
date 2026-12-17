@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tauri::State;
 use tracing::Span;
 
-/// 返回搜索准确率统计快照（总次数、首位命中次数、最近一次启动的候选标识）。
+/// 返回搜索准确率统计快照（总次数、首位命中次数、启动排行与非首位启动排行）。
 #[tauri::command]
 pub fn stats_get_search_accuracy(state: State<'_, Arc<AppState>>) -> SearchAccuracySnapshot {
     state.get_search_accuracy().snapshot()

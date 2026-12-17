@@ -652,7 +652,7 @@ export function iconGalleryRetryAll(): Promise<IconGalleryList> {
 
 // ---- 搜索准确率统计 ----
 
-/** 读取搜索准确率统计快照（准确率由调用方按 success / total 计算）。 */
+/** 读取搜索准确率统计快照（准确率与错误率由调用方按 success / total 计算）。 */
 export function statsGetSearchAccuracy(): Promise<SearchAccuracySnapshot> {
   return invokeCommand<SearchAccuracySnapshot>('stats_get_search_accuracy')
 }

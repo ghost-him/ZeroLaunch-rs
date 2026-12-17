@@ -2,12 +2,16 @@ use crate::core::storage::{HostStorage, StorageArea};
 use crate::utils::atomic_file::write_atomic;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
 /// 统计文件名 —— 与用户配置、组件运行态同目录，但独立成文件读写。
 const STATS_FILE_NAME: &str = "search_accuracy.json";
+
+/// 排行快照保留的目标数量上限，避免 IPC 每次广播随历史目标数无限增长。
+const TOP_RANKING_LIMIT: usize = 10;
 
 /// 一次候选项成功启动的明细 —— 查询文本、候选项显示名与执行目标、是否列表首位。
 ///
@@ -32,12 +36,26 @@ struct AccuracyEntry {
 /// 搜索准确率的落盘内容 —— 只保存逐条启动明细。
 ///
 /// 仅由 `SearchAccuracyStats` 读写，反序列化自 `search_accuracy.json`；
-/// 总次数 / 首位命中次数 / 最近标识均由 `records` 派生。
+/// 总次数 / 首位命中次数 / 聚合排行均由 `records` 派生。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct AccuracyRecord {
     /// 按记录顺序排列的全部成功启动明细；缺失字段按空明细载入。
     #[serde(rename = "records", default)]
     records: Vec<AccuracyEntry>,
+}
+
+/// 搜索启动排行项 —— 按执行目标聚合后的候选项显示名与启动次数（跨 IPC 序列化）。
+///
+/// 仅由 `AccuracyRecord::to_snapshot` 构造并经 `SearchAccuracySnapshot`
+/// 下发前端；不可在命令层或前端另行组装。
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchAccuracyRankingEntry {
+    /// 候选项显示名；同一目标取最近一次记录的显示名。
+    #[serde(rename = "candidate")]
+    pub candidate: String,
+    /// 该目标被成功启动的次数（正整数）。
+    #[serde(rename = "count")]
+    pub count: u64,
 }
 
 /// 搜索准确率快照 —— 下发前端的只读投影（跨 IPC 序列化，键名为 camelCase）。
@@ -52,9 +70,12 @@ pub struct SearchAccuracySnapshot {
     /// 其中排序列表第 1 项被启动的次数。
     #[serde(rename = "success")]
     pub success: u64,
-    /// 最近一次启动的候选项标识；None 表示尚无记录。
-    #[serde(rename = "lastIdentifier")]
-    pub last_identifier: Option<String>,
+    /// 启动次数最多的软件排行（按目标聚合，次数降序，最多 `TOP_RANKING_LIMIT` 项）。
+    #[serde(rename = "topLaunches")]
+    pub top_launches: Vec<SearchAccuracyRankingEntry>,
+    /// 非首位启动次数最多的软件排行（仅统计 `isFirst=false` 的记录）。
+    #[serde(rename = "topNonFirstLaunches")]
+    pub top_non_first_launches: Vec<SearchAccuracyRankingEntry>,
 }
 
 /// 统计导出内容 —— 聚合快照 + 全量启动明细。
@@ -63,7 +84,7 @@ pub struct SearchAccuracySnapshot {
 /// 聚合字段经 `flatten` 与 IPC 快照同形，不重复计算。
 #[derive(Serialize)]
 struct AccuracyExport<'a> {
-    /// 聚合计数与最近标识（复用 `SearchAccuracySnapshot` 投影）。
+    /// 聚合计数与排行（复用 `SearchAccuracySnapshot` 投影）。
     #[serde(flatten)]
     snapshot: SearchAccuracySnapshot,
     /// 按记录顺序排列的全部启动明细。
@@ -72,12 +93,51 @@ struct AccuracyExport<'a> {
 }
 
 impl AccuracyRecord {
-    /// 投影为 IPC 快照（本投影的唯一构造入口；聚合计数由明细派生）。
+    /// 将启动明细按目标聚合为排行（启动次数降序，同次数按候选名升序）。
+    ///
+    /// 参数：entries - 参与聚合的启动明细迭代器（可已过滤非首项）。
+    /// 返回：最多 `TOP_RANKING_LIMIT` 项排行；同一目标取迭代中最后出现的显示名。
+    fn rank_launches<'a>(
+        entries: impl Iterator<Item = &'a AccuracyEntry>,
+    ) -> Vec<SearchAccuracyRankingEntry> {
+        let mut launches: HashMap<&'a str, (&'a str, u64)> = HashMap::new();
+        for entry in entries {
+            launches
+                .entry(entry.target.as_str())
+                .and_modify(|(candidate, count)| {
+                    *candidate = entry.candidate.as_str();
+                    *count += 1;
+                })
+                .or_insert((entry.candidate.as_str(), 1));
+        }
+        let mut ranked: Vec<(&'a str, &'a str, u64)> = launches
+            .into_iter()
+            .map(|(target, (candidate, count))| (target, candidate, count))
+            .collect();
+        ranked.sort_by(|a, b| {
+            b.2.cmp(&a.2)
+                .then_with(|| a.1.cmp(b.1))
+                .then_with(|| a.0.cmp(b.0))
+        });
+        ranked
+            .into_iter()
+            .take(TOP_RANKING_LIMIT)
+            .map(|(_, candidate, count)| SearchAccuracyRankingEntry {
+                candidate: candidate.to_string(),
+                count,
+            })
+            .collect()
+    }
+
+    /// 投影为 IPC 快照（本投影的唯一构造入口；聚合计数与排行由明细派生）。
     fn to_snapshot(&self) -> SearchAccuracySnapshot {
         SearchAccuracySnapshot {
             total: self.records.len() as u64,
             success: self.records.iter().filter(|entry| entry.is_first).count() as u64,
-            last_identifier: self.records.last().map(|entry| entry.target.clone()),
+            top_launches: Self::rank_launches(self.records.iter()),
+            top_non_first_launches: Self::rank_launches(
+                self.records.iter().filter(|entry| !entry.is_first),
+            ),
         }
     }
 
@@ -258,7 +318,7 @@ mod tests {
         ))
     }
 
-    /// 连续记录后计数正确，且重启（重新载入）后统计保留。
+    /// 连续记录后计数与排行正确，且重启（重新载入）后统计保留。
     #[test]
     fn record_accumulates_and_survives_reload() {
         let dir = tempfile::tempdir().unwrap();
@@ -269,13 +329,57 @@ mod tests {
         stats.record("q-c", "C", "C:/Apps/C.exe", true);
 
         let snapshot = stats.snapshot();
-        assert_eq!(snapshot.total, 3);
-        assert_eq!(snapshot.success, 2);
-        assert_eq!(snapshot.last_identifier.as_deref(), Some("C:/Apps/C.exe"));
+        assert_eq!((snapshot.total, snapshot.success), (3, 2));
+        assert_eq!(
+            snapshot
+                .top_launches
+                .iter()
+                .map(|entry| (entry.candidate.as_str(), entry.count))
+                .collect::<Vec<_>>(),
+            vec![("A", 1), ("B", 1), ("C", 1)]
+        );
+        assert_eq!(
+            snapshot
+                .top_non_first_launches
+                .iter()
+                .map(|entry| (entry.candidate.as_str(), entry.count))
+                .collect::<Vec<_>>(),
+            vec![("B", 1)]
+        );
 
         let reloaded = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((reloaded.total, reloaded.success), (3, 2));
-        assert_eq!(reloaded.last_identifier.as_deref(), Some("C:/Apps/C.exe"));
+        assert_eq!(reloaded.top_launches.len(), 3);
+        assert_eq!(reloaded.top_launches[0].candidate, "A");
+        assert_eq!(reloaded.top_non_first_launches.len(), 1);
+        assert_eq!(reloaded.top_non_first_launches[0].candidate, "B");
+    }
+
+    /// 排行按目标聚合：同一目标累计次数取最新显示名；非首项排行只含 isFirst=false；超过上限截断。
+    #[test]
+    fn snapshot_ranks_by_target_with_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
+
+        for index in 0..12 {
+            stats.record(
+                "q",
+                &format!("App{index}"),
+                &format!("C:/Apps/{index}.exe"),
+                true,
+            );
+        }
+        stats.record("q", "App0-renamed", "C:/Apps/0.exe", false);
+        stats.record("q", "App0-renamed", "C:/Apps/0.exe", false);
+
+        let snapshot = stats.snapshot();
+        assert_eq!((snapshot.total, snapshot.success), (14, 12));
+        assert_eq!(snapshot.top_launches.len(), TOP_RANKING_LIMIT);
+        assert_eq!(snapshot.top_launches[0].candidate, "App0-renamed");
+        assert_eq!(snapshot.top_launches[0].count, 3);
+        assert_eq!(snapshot.top_non_first_launches.len(), 1);
+        assert_eq!(snapshot.top_non_first_launches[0].candidate, "App0-renamed");
+        assert_eq!(snapshot.top_non_first_launches[0].count, 2);
     }
 
     /// 缺失或损坏的统计文件按空统计启动，不阻断载入。
@@ -284,11 +388,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((missing.total, missing.success), (0, 0));
-        assert!(missing.last_identifier.is_none());
+        assert!(missing.top_launches.is_empty());
+        assert!(missing.top_non_first_launches.is_empty());
 
         std::fs::write(dir.path().join(STATS_FILE_NAME), "{not json").unwrap();
         let corrupted = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((corrupted.total, corrupted.success), (0, 0));
+        assert!(corrupted.top_launches.is_empty());
+        assert!(corrupted.top_non_first_launches.is_empty());
     }
 
     /// 导出写出聚合字段 + 按记录顺序排列的全量明细。
@@ -298,15 +405,20 @@ mod tests {
         let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
         stats.record("viv", "Vivaldi", "C:/Apps/Vivaldi.lnk", true);
         stats.record("note", "Notepad", "C:/Apps/Notepad.exe", false);
+        stats.record("viv", "Vivaldi", "C:/Apps/Vivaldi.lnk", true);
 
         let dest = dir.path().join("export/search_accuracy.json");
         stats.export(&dest).expect("导出应成功");
 
         let content = std::fs::read_to_string(&dest).unwrap();
         let value: serde_json::Value = serde_json::from_str(&content).unwrap();
-        assert_eq!(value["total"], 2);
-        assert_eq!(value["success"], 1);
-        assert_eq!(value["lastIdentifier"], "C:/Apps/Notepad.exe");
+        assert_eq!(value["total"], 3);
+        assert_eq!(value["success"], 2);
+        assert!(value.get("lastIdentifier").is_none());
+        assert_eq!(value["topLaunches"][0]["candidate"], "Vivaldi");
+        assert_eq!(value["topLaunches"][0]["count"], 2);
+        assert_eq!(value["topNonFirstLaunches"][0]["candidate"], "Notepad");
+        assert_eq!(value["topNonFirstLaunches"][0]["count"], 1);
         assert_eq!(value["records"][0]["query"], "viv");
         assert_eq!(value["records"][0]["candidate"], "Vivaldi");
         assert_eq!(value["records"][0]["target"], "C:/Apps/Vivaldi.lnk");
@@ -327,6 +439,7 @@ mod tests {
 
         let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((snapshot.total, snapshot.success), (0, 0));
-        assert!(snapshot.last_identifier.is_none());
+        assert!(snapshot.top_launches.is_empty());
+        assert!(snapshot.top_non_first_launches.is_empty());
     }
 }

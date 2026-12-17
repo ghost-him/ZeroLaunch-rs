@@ -1310,7 +1310,7 @@ fn seed_app_candidate(dispatcher: &SessionDispatcher) -> CandidateId {
     candidate_id
 }
 
-/// 成功执行候选项后写入准确率统计：总次数 +1，首位命中时成功次数 +1，并更新最近标识。
+/// 成功执行候选项后写入准确率统计：总次数 +1，首位命中时成功次数 +1，并更新排行。
 #[tokio::test]
 async fn executed_candidate_records_accuracy() {
     let dir = tempdir().expect("临时目录");
@@ -1344,7 +1344,22 @@ async fn executed_candidate_records_accuracy() {
 
     let snapshot = stats.snapshot();
     assert_eq!((snapshot.total, snapshot.success), (2, 1));
-    assert_eq!(snapshot.last_identifier.as_deref(), Some("test.app"));
+    assert_eq!(snapshot.top_launches.len(), 1);
+    assert_eq!(
+        (
+            snapshot.top_launches[0].candidate.as_str(),
+            snapshot.top_launches[0].count
+        ),
+        ("测试应用", 2)
+    );
+    assert_eq!(snapshot.top_non_first_launches.len(), 1);
+    assert_eq!(
+        (
+            snapshot.top_non_first_launches[0].candidate.as_str(),
+            snapshot.top_non_first_launches[0].count
+        ),
+        ("测试应用", 1)
+    );
     assert_eq!(*emitted.lock(), vec![(1, 1), (2, 1)]);
 }
 

@@ -203,14 +203,24 @@ export type ConfirmResponse =
       candidateGeneration: number
     }
 
+/** 搜索启动排行项（对应后端 SearchAccuracyRankingEntry）：按目标聚合的候选名与次数。 */
+export interface SearchAccuracyRankingEntry {
+  /** 候选项显示名；同一目标取最近一次记录的显示名。 */
+  candidate: string
+  /** 该目标被成功启动的次数。 */
+  count: number
+}
+
 /** 搜索准确率统计快照（对应后端 SearchAccuracySnapshot）；准确率由 success / total 计算。 */
 export interface SearchAccuracySnapshot {
   /** 候选项被成功启动的总次数。 */
   total: number
   /** 其中用户列表第 1 项被启动的次数。 */
   success: number
-  /** 最近一次启动的候选项标识（执行目标原文）；null 表示尚无记录。 */
-  lastIdentifier: string | null
+  /** 启动次数最多的软件排行（次数降序，最多 10 项）。 */
+  topLaunches: SearchAccuracyRankingEntry[]
+  /** 非首位启动次数最多的软件排行（仅统计 isFirst=false 的记录）。 */
+  topNonFirstLaunches: SearchAccuracyRankingEntry[]
 }
 
 // ---- 配置相关新类型（SchemaKind 驱动） ----

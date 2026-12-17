@@ -199,7 +199,12 @@
     "statistics": {
       "accuracyLabel": "首位命中率",
       "hits": "首个候选项命中 {success} / {total} 次",
-      "lastCandidate": "最近一次启动的候选项",
+      "errorRateLabel": "预测错误率",
+      "misses": "非首位启动 {miss} / {total} 次",
+      "topLaunches": "最常启动的软件",
+      "topNonFirstLaunches": "预测错误排行（非首项）",
+      "launchCount": "{count} 次",
+      "noNonFirstRecord": "暂无非首位启动记录",
       "noRecord": "暂无记录",
       "empty": "暂无统计数据：在搜索中启动候选项后开始累计",
       "loadFailed": "统计数据加载失败：{message}",

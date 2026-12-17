@@ -3,7 +3,7 @@
 use super::*;
 use crate::core::parameter::TemplateParser;
 use std::time::Instant;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use zerolaunch_plugin_api::{
     CandidateId, ExecutionContext, ExecutionError, ExecutionTarget, PluginContext,
 };
@@ -110,7 +110,7 @@ impl SessionDispatcher {
                     action_id,
                     query_text,
                     user_args,
-                    is_first,
+                    first_candidate_id,
                     ..
                 } = req
                 else {
@@ -129,7 +129,7 @@ impl SessionDispatcher {
                                 &action_id,
                                 &query_text,
                                 &user_args,
-                                is_first,
+                                first_candidate_id,
                             )
                             .await
                         {
@@ -168,7 +168,7 @@ impl SessionDispatcher {
                                 &action_id,
                                 &query_text,
                                 &user_args,
-                                is_first,
+                                first_candidate_id,
                             )
                             .await
                         {
@@ -242,7 +242,7 @@ impl SessionDispatcher {
     /// 参数：candidate_id - 候选项 ID；candidate_generation - 候选缓存世代；
     ///       action_id - 动作 ID；query_text - 发起确认时的查询文本；
     ///       user_args - 用户参数（行内参数/参数面板场景）；
-    ///       is_first - 是否为用户列表第 1 项（None 表示不计入准确率统计）。
+    ///       first_candidate_id - 排序列表首位候选项 ID（None 表示不计入准确率统计）。
     /// 返回：Ok(()) 或执行错误。
     pub(super) async fn execute_candidate(
         &self,
@@ -251,7 +251,7 @@ impl SessionDispatcher {
         action_id: &str,
         query_text: &str,
         user_args: &[String],
-        is_first: Option<bool>,
+        first_candidate_id: Option<CandidateId>,
     ) -> Result<(), ConfirmError> {
         // 候选世代校验：缓存刷新（60s 定时/安装监控/配置变更）后 id 重排，
         // 旧世代确认载荷可能指向错误候选，直接拒绝。
@@ -282,6 +282,23 @@ impl SessionDispatcher {
                 locale: self.current_locale(),
             };
             (exec_ctx, cached.clone())
+        };
+        // 准确率上下文：None 表示不计入；Some(None) 表示首位命中；
+        // Some(Some(name)) 表示非首位启动，并记录列表首位候选项显示名。
+        let accuracy_first_candidate = match first_candidate_id {
+            None => None,
+            Some(first_id) if first_id == candidate_id => Some(None),
+            Some(first_id) => match candidate_snapshot.get_candidate(first_id) {
+                Some(first) => Some(Some(first.name.clone())),
+                None => {
+                    warn!(
+                        candidate_id,
+                        first_candidate_id = first_id,
+                        "首位候选项不在候选快照中，跳过本次准确率统计"
+                    );
+                    None
+                }
+            },
         };
         // 记录搜索行为：通知式 fire-and-forget（远端增强器 record RPC 超时 2s×N，
         // 不阻塞执行器解析与执行；失败仅告警，见 RemoteComponent::record）。
@@ -315,7 +332,7 @@ impl SessionDispatcher {
             .await;
         // 准确率统计只记成功启动：执行失败不构成「用户启动了该候选项」。
         if result.is_ok() {
-            if let Some(is_first) = is_first {
+            if let Some(first_candidate) = accuracy_first_candidate {
                 // 锁在块内读取并立即释放，落盘不跨 await。
                 let stats = self.search_accuracy.read().clone();
                 if let Some(stats) = stats {
@@ -323,7 +340,7 @@ impl SessionDispatcher {
                         query_text,
                         &exec_ctx.display_name,
                         exec_ctx.target.payload(),
-                        is_first,
+                        first_candidate.as_deref(),
                     );
                     // 记录后广播最新快照：设置窗口的统计页据此实时刷新。
                     let emitter = self.search_accuracy_emitter.read().clone();

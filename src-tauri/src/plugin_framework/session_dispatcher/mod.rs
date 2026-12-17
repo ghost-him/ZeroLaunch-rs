@@ -196,9 +196,9 @@ pub enum ConfirmRequest {
         /// 前端最后一次观测到的候选缓存世代（refresh_candidates 递增）。
         /// 后端校验与当前缓存一致，防止刷新后 id 漂移执行错误候选。
         candidate_generation: u64,
-        /// 该候选项在用户列表中的位次是否为第 1 项；None 表示不计入准确率统计
+        /// 排序列表首位候选项 ID；None 表示不计入准确率统计
         /// （插件唤醒候选、行内参数等无排序列表语义的确认不携带）。
-        is_first: Option<bool>,
+        first_candidate_id: Option<CandidateId>,
     },
     /// 插件面板动作：自定义能力调用（面板按键契约 Custom / GotoPanel 回插件）。
     PluginAction {

@@ -106,10 +106,11 @@ pub enum ConfirmRequestPayload {
         /// 缺省 0 = 旧前端未携带，后端跳过校验（兼容）。
         #[serde(rename = "candidateGeneration", default)]
         candidate_generation: u64,
-        /// 该候选项在用户列表中的位次是否为第 1 项；缺省表示不计入准确率统计
+        /// 排序列表首位候选项 ID；缺省表示不计入准确率统计
         /// （插件唤醒候选、行内参数等无排序列表语义的确认不携带）。
-        #[serde(rename = "isFirstCandidate", default)]
-        is_first_candidate: Option<bool>,
+        /// 与 `candidateId` 相等表示本次启动即首位命中，不等表示非首位启动。
+        #[serde(rename = "firstCandidateId", default)]
+        first_candidate_id: Option<u64>,
     },
     /// 插件面板动作：自定义能力调用（面板按键契约 Custom / GotoPanel 回插件）。
     #[serde(rename = "pluginAction")]
@@ -412,7 +413,7 @@ pub async fn bridge_confirm(
             user_args,
             generation,
             candidate_generation,
-            is_first_candidate,
+            first_candidate_id,
         } => ConfirmRequest::Candidate {
             candidate_id: candidate_id as CandidateId,
             action_id,
@@ -420,7 +421,7 @@ pub async fn bridge_confirm(
             user_args: user_args.unwrap_or_default(),
             generation,
             candidate_generation,
-            is_first: is_first_candidate,
+            first_candidate_id: first_candidate_id.map(|id| id as CandidateId),
         },
         ConfirmRequestPayload::PluginAction {
             plugin_id,

@@ -41,8 +41,8 @@ export interface ParamPanelState {
   candidateItem: ListItem
   fields: ParamField[]
   focusedFieldIndex: number
-  /** 进入参数面板时该候选项是否为列表第 1 项（执行时回传后端做准确率统计）。 */
-  isFirstCandidate: boolean
+  /** 进入参数面板时列表首位候选项 ID（执行时回传后端做准确率统计）。 */
+  firstCandidateId: number
   /** 最近一次 Enter 提交因存在未填字段被拒；字段编辑时清除。 */
   invalid: boolean
 }
@@ -557,6 +557,9 @@ export const useSearchStore = defineStore('search', () => {
       return
     }
 
+    // 列表首位候选项 ID：用于后端准确率统计（与当前选中项相等即首位命中）。
+    const firstCandidateId = results.value[0]?.id ?? item.id
+
     // 参数候选（userArgCount > 0，本次确认未带参数）→ 后端必返回 enterParamPanel
     // （镜像 route_confirm：user_arg_count > 0 且 user_args 为空 → 进参数面板）：
     // 窗口保持可见等待参数输入，不适用先隐藏后执行。判定参数取自后端下发的候选数据。
@@ -570,7 +573,7 @@ export const useSearchStore = defineStore('search', () => {
           queryText: query.value,
           generation: currentGeneration.value,
         candidateGeneration: currentCandidateGeneration.value,
-          isFirstCandidate: idx === 0,
+          firstCandidateId,
         })
       } catch (e) {
         console.error('[doConfirm] Search action failed:', e)
@@ -596,7 +599,7 @@ export const useSearchStore = defineStore('search', () => {
           candidateItem: item,
           fields,
           focusedFieldIndex: 0,
-          isFirstCandidate: idx === 0,
+          firstCandidateId,
           invalid: false,
         }
       }
@@ -613,7 +616,7 @@ export const useSearchStore = defineStore('search', () => {
       queryText: query.value,
       generation: currentGeneration.value,
         candidateGeneration: currentCandidateGeneration.value,
-      isFirstCandidate: idx === 0,
+      firstCandidateId,
     }
     resetSessionAndHide()
     try {
@@ -772,7 +775,7 @@ export const useSearchStore = defineStore('search', () => {
       userArgs,
       generation: currentGeneration.value,
         candidateGeneration: currentCandidateGeneration.value,
-      isFirstCandidate: state.isFirstCandidate,
+      firstCandidateId: state.firstCandidateId,
     }
     resetSessionAndHide()
     try {

@@ -181,8 +181,8 @@ export type ConfirmRequest =
       generation: number
       /** 候选缓存世代：最后一次观测到的世代（查询响应下发），后端校验防 id 漂移。 */
       candidateGeneration: number
-      /** 是否为用户列表第 1 项；无排序列表语义的确认（插件唤醒、行内参数）不携带。 */
-      isFirstCandidate?: boolean
+      /** 排序列表首位候选项 ID；缺省表示不计入准确率统计（插件唤醒、行内参数不携带）。 */
+      firstCandidateId?: number
     }
   | {
       kind: 'pluginAction'
@@ -219,7 +219,7 @@ export interface SearchAccuracySnapshot {
   success: number
   /** 启动次数最多的软件排行（次数降序，最多 10 项）。 */
   topLaunches: SearchAccuracyRankingEntry[]
-  /** 非首位启动次数最多的软件排行（仅统计 isFirst=false 的记录）。 */
+  /** 非首位启动次数最多的软件排行（仅统计首位候选项字段有值的记录）。 */
   topNonFirstLaunches: SearchAccuracyRankingEntry[]
 }
 

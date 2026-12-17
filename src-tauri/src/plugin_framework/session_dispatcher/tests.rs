@@ -1330,15 +1330,37 @@ async fn executed_candidate_records_accuracy() {
     }));
     let executed = Arc::new(Mutex::new(Vec::new()));
     dispatcher.register_executor(Arc::new(RecordingExecutor::new(executed.clone(), false)));
-    let candidate_id = seed_app_candidate(&dispatcher);
+    let mut cache = CachedCandidateData::new();
+    for (index, name) in ["测试应用", "首位应用"].iter().enumerate() {
+        cache.add_candidate(SearchCandidate {
+            id: 0,
+            name: (*name).to_string(),
+            icon: IconRequest::Path(String::new()),
+            target: ExecutionTarget::App(format!("test.app.{}", index)),
+            keywords: Vec::new(),
+            bias: 0.0,
+            trigger_keywords: Vec::new(),
+        });
+    }
+    let ids: Vec<CandidateId> = cache.get_candidates().iter().map(|c| c.id).collect();
+    dispatcher.set_cached_candidates(cache);
+    let candidate_id = ids[0];
+    let first_candidate_id = ids[1];
     set_wake_setting(&dispatcher, false, true).await;
 
     dispatcher
-        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], Some(true))
+        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], Some(candidate_id))
         .await
         .expect("首个候选项执行应成功");
     dispatcher
-        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], Some(false))
+        .execute_candidate(
+            candidate_id,
+            0,
+            ACTION_EXECUTE,
+            "",
+            &[],
+            Some(first_candidate_id),
+        )
         .await
         .expect("非首个候选项执行应成功");
 
@@ -1360,6 +1382,16 @@ async fn executed_candidate_records_accuracy() {
         ),
         ("测试应用", 1)
     );
+    let stored: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("search_accuracy.json")).expect("统计文件"),
+    )
+    .expect("统计 JSON");
+    let records = stored["records"].as_array().expect("明细数组");
+    assert_eq!(records.len(), 2);
+    assert!(records[0].get("firstCandidate").is_none());
+    assert!(records[0].get("isFirst").is_none());
+    assert_eq!(records[1]["firstCandidate"], "首位应用");
+    assert!(records[1].get("isFirst").is_none());
     assert_eq!(*emitted.lock(), vec![(1, 1), (2, 1)]);
 }
 
@@ -2169,7 +2201,7 @@ async fn route_confirm_rejects_pinned_panel_owner() {
         query_text: String::new(),
         user_args: Vec::new(),
         generation: routed.generation,
-        is_first: None,
+        first_candidate_id: None,
     };
     let err = dispatcher
         .route_confirm("trace-2", req)

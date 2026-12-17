@@ -13,7 +13,8 @@ const STATS_FILE_NAME: &str = "search_accuracy.json";
 /// 排行快照保留的目标数量上限，避免 IPC 每次广播随历史目标数无限增长。
 const TOP_RANKING_LIMIT: usize = 10;
 
-/// 一次候选项成功启动的明细 —— 查询文本、候选项显示名与执行目标、是否列表首位。
+/// 一次候选项成功启动的明细 —— 查询文本、候选项显示名与执行目标、
+/// 非首位启动时的首位候选项显示名。
 ///
 /// 仅限 `search_accuracy` 模块内使用（落盘、导出与测试共用同一形状）；
 /// 聚合计数由明细派生，不单独存储。
@@ -28,9 +29,13 @@ struct AccuracyEntry {
     /// 候选项执行目标原文（启动落点标识）。
     #[serde(rename = "target", default)]
     target: String,
-    /// 是否为用户列表第 1 项。
-    #[serde(rename = "isFirst", default)]
-    is_first: bool,
+    /// 列表首位候选项的显示名；仅当本次启动项不是首位时存在（缺省表示首位命中）。
+    #[serde(
+        rename = "firstCandidate",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    first_candidate: Option<String>,
 }
 
 /// 搜索准确率的落盘内容 —— 只保存逐条启动明细。
@@ -73,7 +78,7 @@ pub struct SearchAccuracySnapshot {
     /// 启动次数最多的软件排行（按目标聚合，次数降序，最多 `TOP_RANKING_LIMIT` 项）。
     #[serde(rename = "topLaunches")]
     pub top_launches: Vec<SearchAccuracyRankingEntry>,
-    /// 非首位启动次数最多的软件排行（仅统计 `isFirst=false` 的记录）。
+    /// 非首位启动次数最多的软件排行（仅统计首位候选项字段有值的记录）。
     #[serde(rename = "topNonFirstLaunches")]
     pub top_non_first_launches: Vec<SearchAccuracyRankingEntry>,
 }
@@ -133,10 +138,16 @@ impl AccuracyRecord {
     fn to_snapshot(&self) -> SearchAccuracySnapshot {
         SearchAccuracySnapshot {
             total: self.records.len() as u64,
-            success: self.records.iter().filter(|entry| entry.is_first).count() as u64,
+            success: self
+                .records
+                .iter()
+                .filter(|entry| entry.first_candidate.is_none())
+                .count() as u64,
             top_launches: Self::rank_launches(self.records.iter()),
             top_non_first_launches: Self::rank_launches(
-                self.records.iter().filter(|entry| !entry.is_first),
+                self.records
+                    .iter()
+                    .filter(|entry| entry.first_candidate.is_some()),
             ),
         }
     }
@@ -198,22 +209,28 @@ impl SearchAccuracyStats {
     /// 返回：统计实例；文件缺失、为空或解析失败时按空统计启动并告警。
     pub fn load(storage: Arc<HostStorage>) -> Self {
         let path = storage.root(StorageArea::Config).join(STATS_FILE_NAME);
-        let record = read_record(&storage);
-        let snapshot = record.to_snapshot();
+        let (record, migrated) = read_record(&storage);
+        let stats = Self {
+            storage,
+            record: Mutex::new(record),
+        };
+        if migrated {
+            let record = stats.record.lock();
+            stats.save(&record);
+        }
+        let snapshot = stats.snapshot();
         debug!(
             "搜索准确率统计已载入: {:?}, 启动 {} 次 / 首位命中 {} 次",
             path, snapshot.total, snapshot.success
         );
-        Self {
-            storage,
-            record: Mutex::new(record),
-        }
+        stats
     }
 
     /// 记录一次候选项成功启动。
     ///
     /// 参数：query - 发起确认时输入栏中的查询文本；candidate - 候选项显示名；
-    ///       target - 候选项执行目标原文；is_first - 是否为排序列表第 1 项。
+    ///       target - 候选项执行目标原文；first_candidate - 列表首位候选项显示名
+    ///       （None 表示本次启动项即首位）。
     /// 返回：记录后的最新快照（供推送方广播实时统计）。
     /// 说明：追加一条明细后原子落盘，聚合计数由明细派生；
     /// 落盘失败仅告警——统计可再累积，不影响执行结果。
@@ -222,7 +239,7 @@ impl SearchAccuracyStats {
         query: &str,
         candidate: &str,
         target: &str,
-        is_first: bool,
+        first_candidate: Option<&str>,
     ) -> SearchAccuracySnapshot {
         // 持锁落盘：保证文件内容与内存明细按记录顺序单调推进，避免并发写入旧快照。
         let mut record = self.record.lock();
@@ -230,14 +247,14 @@ impl SearchAccuracyStats {
             query: query.to_string(),
             candidate: candidate.to_string(),
             target: target.to_string(),
-            is_first,
+            first_candidate: first_candidate.map(str::to_string),
         });
         self.save(&record);
         record.to_snapshot()
     }
 
     /// 读取统计快照（IPC 命令使用）。
-    /// 返回：由明细派生的计数与最近标识投影。
+    /// 返回：由明细派生的计数与排行投影。
     pub fn snapshot(&self) -> SearchAccuracySnapshot {
         self.record.lock().to_snapshot()
     }
@@ -274,33 +291,72 @@ impl SearchAccuracyStats {
     }
 }
 
+/// 裁剪并迁移旧版 `isFirst` 明细；返回是否检测到旧格式。
+///
+/// 旧版没有首位候选项显示名，最后一次 `isFirst=false` 及其之前的数据不可无损转换，
+/// 一并删除；剩余明细移除 `isFirst`，交由 `AccuracyEntry` 反序列化。
+fn migrate_legacy_records(value: &mut serde_json::Value) -> bool {
+    let Some(records) = value
+        .get_mut("records")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return false;
+    };
+    if !records.iter().any(|entry| entry.get("isFirst").is_some()) {
+        return false;
+    }
+    let keep_from = records
+        .iter()
+        .rposition(|entry| entry.get("isFirst").and_then(serde_json::Value::as_bool) == Some(false))
+        .map_or(0, |index| index + 1);
+    records.drain(..keep_from);
+    for entry in records.iter_mut() {
+        if let Some(object) = entry.as_object_mut() {
+            object.remove("isFirst");
+        }
+    }
+    true
+}
+
 /// 读取统计文件；缺失、为空或解析失败时返回空明细。
 ///
+/// 旧版逐条 `isFirst` 记录载入时裁剪并迁移为当前格式。
 /// 参数：storage - 宿主文件服务（统计文件位于配置作用域）。
-/// 返回：明细列表；聚合计数由明细派生，无需额外归一化。
-fn read_record(storage: &HostStorage) -> AccuracyRecord {
+/// 返回：`(明细, 是否需要回写迁移后的新格式)`。
+fn read_record(storage: &HostStorage) -> (AccuracyRecord, bool) {
     let content = match storage.read_text(StorageArea::Config, STATS_FILE_NAME) {
         Ok(Some(content)) => content,
         Ok(None) => {
             debug!("搜索准确率统计文件不存在，按空统计启动");
-            return AccuracyRecord::default();
+            return (AccuracyRecord::default(), false);
         }
         Err(e) => {
             warn!("搜索准确率统计文件读取失败，按空统计启动: {}", e);
-            return AccuracyRecord::default();
+            return (AccuracyRecord::default(), false);
         }
     };
     if content.trim().is_empty() {
-        return AccuracyRecord::default();
+        return (AccuracyRecord::default(), false);
     }
-    match serde_json::from_str(&content) {
-        Ok(record) => record,
+    let mut value: serde_json::Value = match serde_json::from_str(&content) {
+        Ok(value) => value,
         Err(e) => {
             warn!(
                 "搜索准确率统计文件解析失败，按空统计启动: {}, 错误: {}",
                 STATS_FILE_NAME, e
             );
-            AccuracyRecord::default()
+            return (AccuracyRecord::default(), false);
+        }
+    };
+    let migrated = migrate_legacy_records(&mut value);
+    match serde_json::from_value::<AccuracyRecord>(value) {
+        Ok(record) => (record, migrated),
+        Err(e) => {
+            warn!(
+                "搜索准确率统计文件解析失败，按空统计启动: {}, 错误: {}",
+                STATS_FILE_NAME, e
+            );
+            (AccuracyRecord::default(), false)
         }
     }
 }
@@ -324,9 +380,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
 
-        stats.record("q-a", "A", "C:/Apps/A.exe", true);
-        stats.record("q-b", "B", "C:/Apps/B.exe", false);
-        stats.record("q-c", "C", "C:/Apps/C.exe", true);
+        stats.record("q-a", "A", "C:/Apps/A.exe", None);
+        stats.record("q-b", "B", "C:/Apps/B.exe", Some("A"));
+        stats.record("q-c", "C", "C:/Apps/C.exe", None);
 
         let snapshot = stats.snapshot();
         assert_eq!((snapshot.total, snapshot.success), (3, 2));
@@ -355,7 +411,7 @@ mod tests {
         assert_eq!(reloaded.top_non_first_launches[0].candidate, "B");
     }
 
-    /// 排行按目标聚合：同一目标累计次数取最新显示名；非首项排行只含 isFirst=false；超过上限截断。
+    /// 排行按目标聚合：同一目标累计次数取最新显示名；非首项排行只含首位候选项字段有值的记录；超过上限截断。
     #[test]
     fn snapshot_ranks_by_target_with_limit() {
         let dir = tempfile::tempdir().unwrap();
@@ -366,11 +422,11 @@ mod tests {
                 "q",
                 &format!("App{index}"),
                 &format!("C:/Apps/{index}.exe"),
-                true,
+                None,
             );
         }
-        stats.record("q", "App0-renamed", "C:/Apps/0.exe", false);
-        stats.record("q", "App0-renamed", "C:/Apps/0.exe", false);
+        stats.record("q", "App0-renamed", "C:/Apps/0.exe", Some("首位应用"));
+        stats.record("q", "App0-renamed", "C:/Apps/0.exe", Some("首位应用"));
 
         let snapshot = stats.snapshot();
         assert_eq!((snapshot.total, snapshot.success), (14, 12));
@@ -403,9 +459,9 @@ mod tests {
     fn export_writes_snapshot_and_records_json() {
         let dir = tempfile::tempdir().unwrap();
         let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
-        stats.record("viv", "Vivaldi", "C:/Apps/Vivaldi.lnk", true);
-        stats.record("note", "Notepad", "C:/Apps/Notepad.exe", false);
-        stats.record("viv", "Vivaldi", "C:/Apps/Vivaldi.lnk", true);
+        stats.record("viv", "Vivaldi", "C:/Apps/Vivaldi.lnk", None);
+        stats.record("note", "Notepad", "C:/Apps/Notepad.exe", Some("Vivaldi"));
+        stats.record("viv", "Vivaldi", "C:/Apps/Vivaldi.lnk", None);
 
         let dest = dir.path().join("export/search_accuracy.json");
         stats.export(&dest).expect("导出应成功");
@@ -422,9 +478,72 @@ mod tests {
         assert_eq!(value["records"][0]["query"], "viv");
         assert_eq!(value["records"][0]["candidate"], "Vivaldi");
         assert_eq!(value["records"][0]["target"], "C:/Apps/Vivaldi.lnk");
-        assert_eq!(value["records"][0]["isFirst"], true);
+        assert!(value["records"][0].get("isFirst").is_none());
+        assert!(value["records"][0].get("firstCandidate").is_none());
         assert_eq!(value["records"][1]["query"], "note");
-        assert_eq!(value["records"][1]["isFirst"], false);
+        assert_eq!(value["records"][1]["candidate"], "Notepad");
+        assert_eq!(value["records"][1]["firstCandidate"], "Vivaldi");
+        assert!(value["records"][1].get("isFirst").is_none());
+    }
+
+    /// 旧格式按最后一次非首位启动裁剪：删除该条及之前数据，并把剩余记录迁移为当前格式回写。
+    #[test]
+    fn legacy_entries_trimmed_through_last_miss_and_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATS_FILE_NAME);
+        std::fs::write(
+            &path,
+            r#"{
+                "records": [
+                    { "query": "a", "candidate": "A", "target": "a", "isFirst": true },
+                    { "query": "b", "candidate": "B", "target": "b", "isFirst": false },
+                    { "query": "c", "candidate": "C", "target": "c", "isFirst": true },
+                    { "query": "d", "candidate": "D", "target": "d", "isFirst": false },
+                    { "query": "e", "candidate": "E", "target": "e", "isFirst": true }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
+        assert_eq!((snapshot.total, snapshot.success), (1, 1));
+        assert_eq!(snapshot.top_launches[0].candidate, "E");
+        assert!(snapshot.top_non_first_launches.is_empty());
+
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let records = value["records"].as_array().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["candidate"], "E");
+        assert!(records[0].get("isFirst").is_none());
+        assert!(records[0].get("firstCandidate").is_none());
+    }
+
+    /// 旧格式全部为首位命中时保留全部记录，仅删除 isFirst 并转为当前格式。
+    #[test]
+    fn legacy_first_hit_entries_convert_without_trimming() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATS_FILE_NAME);
+        std::fs::write(
+            &path,
+            r#"{
+                "records": [
+                    { "query": "a", "candidate": "A", "target": "a", "isFirst": true },
+                    { "query": "b", "candidate": "B", "target": "b", "isFirst": true }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
+        assert_eq!((snapshot.total, snapshot.success), (2, 2));
+        assert!(snapshot.top_non_first_launches.is_empty());
+
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let records = value["records"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().all(|record| record.get("isFirst").is_none()));
     }
 
     /// 旧的纯聚合计数文件（无明细）按空统计载入：聚合由明细派生，无法还原历史明细。

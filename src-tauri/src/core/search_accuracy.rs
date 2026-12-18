@@ -3,12 +3,14 @@ use crate::utils::atomic_file::write_atomic;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
-/// 统计文件名 —— 与用户配置、组件运行态同目录，但独立成文件读写。
-const STATS_FILE_NAME: &str = "search_accuracy.json";
+/// 统计文件名（JSONL 追加日志）—— 与用户配置、组件运行态同目录，但独立成文件读写。
+const STATS_FILE_NAME: &str = "search_accuracy.jsonl";
 
 /// 排行快照保留的目标数量上限，避免 IPC 每次广播随历史目标数无限增长。
 const TOP_RANKING_LIMIT: usize = 10;
@@ -16,7 +18,7 @@ const TOP_RANKING_LIMIT: usize = 10;
 /// 一次候选项成功启动的明细 —— 查询文本、候选项显示名与执行目标、
 /// 非首位启动时的首位候选项显示名。
 ///
-/// 仅限 `search_accuracy` 模块内使用（落盘、导出与测试共用同一形状）；
+/// 仅限 `search_accuracy` 模块内使用（JSONL 单行、导出与测试共用同一形状）；
 /// 聚合计数由明细派生，不单独存储。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AccuracyEntry {
@@ -38,20 +40,22 @@ struct AccuracyEntry {
     first_candidate: Option<String>,
 }
 
-/// 搜索准确率的落盘内容 —— 只保存逐条启动明细。
+/// 统计运行时状态 —— 启动明细与 JSONL 追加日志句柄。
 ///
-/// 仅由 `SearchAccuracyStats` 读写，反序列化自 `search_accuracy.json`；
-/// 总次数 / 首位命中次数 / 聚合排行均由 `records` 派生。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct AccuracyRecord {
-    /// 按记录顺序排列的全部成功启动明细；缺失字段按空明细载入。
-    #[serde(rename = "records", default)]
+/// 仅由 `SearchAccuracyStats` 在统计锁内读写；明细是唯一权威，
+/// 快照与导出均由 `records` 派生。
+struct AccuracyState {
+    /// 按记录顺序排列的全部成功启动明细；与 JSONL 有效行一一对应。
     records: Vec<AccuracyEntry>,
+    /// JSONL 追加日志句柄；`None` 表示尚未打开或上次打开/写入失败待重开。
+    log_file: Option<File>,
+    /// 上次追加失败可能留下未以换行结束的残片，下次写入前补换行分隔。
+    needs_separator: bool,
 }
 
 /// 搜索启动排行项 —— 按执行目标聚合后的候选项显示名与启动次数（跨 IPC 序列化）。
 ///
-/// 仅由 `AccuracyRecord::to_snapshot` 构造并经 `SearchAccuracySnapshot`
+/// 仅由 `AccuracyState::to_snapshot` 构造并经 `SearchAccuracySnapshot`
 /// 下发前端；不可在命令层或前端另行组装。
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchAccuracyRankingEntry {
@@ -65,7 +69,7 @@ pub struct SearchAccuracyRankingEntry {
 
 /// 搜索准确率快照 —— 下发前端的只读投影（跨 IPC 序列化，键名为 camelCase）。
 ///
-/// 仅由 `AccuracyRecord::to_snapshot` 构造，命令层直接透传；
+/// 仅由 `AccuracyState::to_snapshot` 构造，命令层直接透传；
 /// 准确率不在此计算，由前端用 `success / total` 得出。
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchAccuracySnapshot {
@@ -85,7 +89,7 @@ pub struct SearchAccuracySnapshot {
 
 /// 统计导出内容 —— 聚合快照 + 全量启动明细。
 ///
-/// 仅由 `AccuracyRecord::to_export` 构造，供 `SearchAccuracyStats::export` 序列化；
+/// 仅由 `AccuracyState::to_export` 构造，供 `SearchAccuracyStats::export` 序列化；
 /// 聚合字段经 `flatten` 与 IPC 快照同形，不重复计算。
 #[derive(Serialize)]
 struct AccuracyExport<'a> {
@@ -97,7 +101,18 @@ struct AccuracyExport<'a> {
     records: &'a [AccuracyEntry],
 }
 
-impl AccuracyRecord {
+impl AccuracyState {
+    /// 以载入的明细构造统计状态；追加日志句柄延迟到首次记录时打开。
+    /// 参数：records - 从 JSONL 载入的有效启动明细。
+    /// 返回：未打开日志句柄的统计状态。
+    fn new(records: Vec<AccuracyEntry>) -> Self {
+        Self {
+            records,
+            log_file: None,
+            needs_separator: false,
+        }
+    }
+
     /// 将启动明细按目标聚合为排行（启动次数降序，同次数按候选名升序）。
     ///
     /// 参数：entries - 参与聚合的启动明细迭代器（可已过滤非首项）。
@@ -190,34 +205,35 @@ impl std::fmt::Display for SearchAccuracyExportError {
 
 impl std::error::Error for SearchAccuracyExportError {}
 
-/// 搜索准确率统计 —— 维护逐条启动明细并原子落盘到独立文件。
+/// 搜索准确率统计 —— 维护逐条启动明细并追加落盘到 JSONL 日志。
 ///
 /// 由 bootstrap 构造并注入 SessionDispatcher：写入口只有 `record`
 /// （候选项执行成功后调用），读入口只有 `snapshot`（IPC 命令）。
 /// 聚合计数由明细派生，不单独存储。
 pub struct SearchAccuracyStats {
-    /// 宿主文件服务（统计固定落在配置作用域的独立文件中）。
+    /// 宿主文件服务（统计固定落在配置作用域的独立 JSONL 文件中）。
     storage: Arc<HostStorage>,
-    /// 内存明细，与文件内容保持一致；仅在载入与 `record` 时写入。
-    record: Mutex<AccuracyRecord>,
+    /// 内存明细与追加日志句柄；Mutex 保证记录顺序与日志行顺序一致，
+    /// 仅在载入与 `record` 时写入。
+    state: Mutex<AccuracyState>,
 }
 
 impl SearchAccuracyStats {
-    /// 载入统计文件。
+    /// 载入统计日志。
     ///
     /// 参数：storage - 宿主文件服务（统计文件写在配置作用域）。
-    /// 返回：统计实例；文件缺失、为空或解析失败时按空统计启动并告警。
+    /// 返回：统计实例；旧版 JSON 文件直接删除不迁移，日志缺失或存在坏行时
+    ///       按有效行恢复并告警（坏行触发一次原子修复重写）。
     pub fn load(storage: Arc<HostStorage>) -> Self {
+        let (records, needs_repair) = read_entries(&storage);
+        if needs_repair {
+            rewrite_entries(&storage, &records);
+        }
         let path = storage.root(StorageArea::Config).join(STATS_FILE_NAME);
-        let (record, migrated) = read_record(&storage);
         let stats = Self {
             storage,
-            record: Mutex::new(record),
+            state: Mutex::new(AccuracyState::new(records)),
         };
-        if migrated {
-            let record = stats.record.lock();
-            stats.save(&record);
-        }
         let snapshot = stats.snapshot();
         debug!(
             "搜索准确率统计已载入: {:?}, 启动 {} 次 / 首位命中 {} 次",
@@ -232,8 +248,8 @@ impl SearchAccuracyStats {
     ///       target - 候选项执行目标原文；first_candidate - 列表首位候选项显示名
     ///       （None 表示本次启动项即首位）。
     /// 返回：记录后的最新快照（供推送方广播实时统计）。
-    /// 说明：追加一条明细后原子落盘，聚合计数由明细派生；
-    /// 落盘失败仅告警——统计可再累积，不影响执行结果。
+    /// 说明：向 JSONL 日志追加一行明细，聚合计数由明细派生；
+    /// 打开/写入失败仅告警——统计可再累积，不影响执行结果。
     pub fn record(
         &self,
         query: &str,
@@ -241,22 +257,27 @@ impl SearchAccuracyStats {
         target: &str,
         first_candidate: Option<&str>,
     ) -> SearchAccuracySnapshot {
-        // 持锁落盘：保证文件内容与内存明细按记录顺序单调推进，避免并发写入旧快照。
-        let mut record = self.record.lock();
-        record.records.push(AccuracyEntry {
+        // 持锁追加：保证内存明细顺序与 JSONL 行顺序一致，单写者无并发覆盖。
+        let mut state = self.state.lock();
+        let entry = AccuracyEntry {
             query: query.to_string(),
             candidate: candidate.to_string(),
             target: target.to_string(),
             first_candidate: first_candidate.map(str::to_string),
-        });
-        self.save(&record);
-        record.to_snapshot()
+        };
+        let line = serde_json::to_string(&entry);
+        state.records.push(entry);
+        match line {
+            Ok(line) => self.append_line(&mut state, &line),
+            Err(e) => warn!("搜索准确率统计序列化失败: {}, 错误: {}", STATS_FILE_NAME, e),
+        }
+        state.to_snapshot()
     }
 
     /// 读取统计快照（IPC 命令使用）。
     /// 返回：由明细派生的计数与排行投影。
     pub fn snapshot(&self) -> SearchAccuracySnapshot {
-        self.record.lock().to_snapshot()
+        self.state.lock().to_snapshot()
     }
 
     /// 将当前统计导出为 JSON 文件（聚合快照 + 全量明细）。
@@ -265,99 +286,121 @@ impl SearchAccuracyStats {
     pub fn export(&self, dest: &Path) -> Result<(), SearchAccuracyExportError> {
         // 持锁序列化后立即释放；目标文件写入不持有统计锁。
         let content = {
-            let record = self.record.lock();
-            serde_json::to_string_pretty(&record.to_export())
+            let state = self.state.lock();
+            serde_json::to_string_pretty(&state.to_export())
                 .map_err(|e| SearchAccuracyExportError::Serialize(e.to_string()))?
         };
         write_atomic(dest, content.as_bytes())
             .map_err(|e| SearchAccuracyExportError::Write(e.to_string()))
     }
 
-    /// 原子写入当前明细；序列化或写入失败仅告警。
-    fn save(&self, record: &AccuracyRecord) {
-        let content = match serde_json::to_string_pretty(record) {
-            Ok(content) => content,
-            Err(e) => {
-                warn!("搜索准确率统计序列化失败: {}, 错误: {}", STATS_FILE_NAME, e);
-                return;
+    /// 向 JSONL 日志追加一行（持锁调用）；打开或写入失败仅告警。
+    ///
+    /// 参数：state - 已加锁的统计状态；line - 不含换行的单条明细 JSON。
+    /// 返回：无；写入失败时关闭句柄并标记下次写入前补换行分隔。
+    fn append_line(&self, state: &mut AccuracyState, line: &str) {
+        if state.log_file.is_none() {
+            match self
+                .storage
+                .open_append(StorageArea::Config, STATS_FILE_NAME)
+            {
+                Ok(file) => state.log_file = Some(file),
+                Err(e) => {
+                    warn!("搜索准确率统计打开失败: {}, 错误: {}", STATS_FILE_NAME, e);
+                    return;
+                }
             }
+        }
+        let mut buffer = String::with_capacity(line.len() + 2);
+        if state.needs_separator {
+            buffer.push('\n');
+        }
+        buffer.push_str(line);
+        buffer.push('\n');
+        let write_result = match state.log_file.as_mut() {
+            Some(file) => file.write_all(buffer.as_bytes()),
+            None => return,
         };
-        if let Err(e) =
-            self.storage
-                .write_atomic(StorageArea::Config, STATS_FILE_NAME, content.as_bytes())
-        {
-            warn!("搜索准确率统计写入失败: {}, 错误: {}", STATS_FILE_NAME, e);
+        match write_result {
+            Ok(()) => state.needs_separator = false,
+            Err(e) => {
+                // 写入可能只落下一段残片：关闭句柄，下次重开并在行首补换行分隔。
+                state.needs_separator = true;
+                state.log_file = None;
+                warn!("搜索准确率统计写入失败: {}, 错误: {}", STATS_FILE_NAME, e);
+            }
         }
     }
 }
 
-/// 裁剪并迁移旧版 `isFirst` 明细；返回是否检测到旧格式。
+/// 逐行读取 JSONL 统计日志；无效行记告警并跳过。
 ///
-/// 旧版没有首位候选项显示名，最后一次 `isFirst=false` 及其之前的数据不可无损转换，
-/// 一并删除；剩余明细移除 `isFirst`，交由 `AccuracyEntry` 反序列化。
-fn migrate_legacy_records(value: &mut serde_json::Value) -> bool {
-    let Some(records) = value
-        .get_mut("records")
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return false;
-    };
-    if !records.iter().any(|entry| entry.get("isFirst").is_some()) {
-        return false;
-    }
-    let keep_from = records
-        .iter()
-        .rposition(|entry| entry.get("isFirst").and_then(serde_json::Value::as_bool) == Some(false))
-        .map_or(0, |index| index + 1);
-    records.drain(..keep_from);
-    for entry in records.iter_mut() {
-        if let Some(object) = entry.as_object_mut() {
-            object.remove("isFirst");
-        }
-    }
-    true
-}
-
-/// 读取统计文件；缺失、为空或解析失败时返回空明细。
-///
-/// 旧版逐条 `isFirst` 记录载入时裁剪并迁移为当前格式。
 /// 参数：storage - 宿主文件服务（统计文件位于配置作用域）。
-/// 返回：`(明细, 是否需要回写迁移后的新格式)`。
-fn read_record(storage: &HostStorage) -> (AccuracyRecord, bool) {
+/// 返回：`(有效明细, 是否存在需原子修复重写的无效行)`。
+fn read_entries(storage: &HostStorage) -> (Vec<AccuracyEntry>, bool) {
     let content = match storage.read_text(StorageArea::Config, STATS_FILE_NAME) {
         Ok(Some(content)) => content,
         Ok(None) => {
             debug!("搜索准确率统计文件不存在，按空统计启动");
-            return (AccuracyRecord::default(), false);
+            return (Vec::new(), false);
         }
         Err(e) => {
             warn!("搜索准确率统计文件读取失败，按空统计启动: {}", e);
-            return (AccuracyRecord::default(), false);
+            return (Vec::new(), false);
         }
     };
     if content.trim().is_empty() {
-        return (AccuracyRecord::default(), false);
+        return (Vec::new(), false);
     }
-    let mut value: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(value) => value,
-        Err(e) => {
-            warn!(
-                "搜索准确率统计文件解析失败，按空统计启动: {}, 错误: {}",
-                STATS_FILE_NAME, e
-            );
-            return (AccuracyRecord::default(), false);
+    let mut entries = Vec::new();
+    let mut needs_repair = false;
+    for (index, line) in content.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
         }
-    };
-    let migrated = migrate_legacy_records(&mut value);
-    match serde_json::from_value::<AccuracyRecord>(value) {
-        Ok(record) => (record, migrated),
-        Err(e) => {
-            warn!(
-                "搜索准确率统计文件解析失败，按空统计启动: {}, 错误: {}",
-                STATS_FILE_NAME, e
-            );
-            (AccuracyRecord::default(), false)
+        match serde_json::from_str::<AccuracyEntry>(line) {
+            Ok(entry) => entries.push(entry),
+            Err(e) => {
+                needs_repair = true;
+                warn!(
+                    "搜索准确率统计第 {} 行解析失败，已跳过: {}, 错误: {}",
+                    index + 1,
+                    STATS_FILE_NAME,
+                    e
+                );
+            }
         }
+    }
+    (entries, needs_repair)
+}
+
+/// 原子重写 JSONL 日志（坏行修复用）；逐条写入单行 JSON 并以换行结尾。
+///
+/// 参数：storage - 宿主文件服务；entries - 需要保留的有效明细。
+/// 返回：无；序列化或原子写失败仅告警（内存数据仍有效）。
+fn rewrite_entries(storage: &HostStorage, entries: &[AccuracyEntry]) {
+    let mut content = String::new();
+    for entry in entries {
+        match serde_json::to_string(entry) {
+            Ok(line) => {
+                content.push_str(&line);
+                content.push('\n');
+            }
+            Err(e) => {
+                warn!(
+                    "搜索准确率统计修复序列化失败: {}, 错误: {}",
+                    STATS_FILE_NAME, e
+                );
+                return;
+            }
+        }
+    }
+    if let Err(e) = storage.write_atomic(StorageArea::Config, STATS_FILE_NAME, content.as_bytes()) {
+        warn!(
+            "搜索准确率统计修复写入失败: {}, 错误: {}",
+            STATS_FILE_NAME, e
+        );
     }
 }
 
@@ -374,7 +417,7 @@ mod tests {
         ))
     }
 
-    /// 连续记录后计数与排行正确，且重启（重新载入）后统计保留。
+    /// 连续记录后计数与排行正确，JSONL 逐行追加且重启重新载入后统计保留。
     #[test]
     fn record_accumulates_and_survives_reload() {
         let dir = tempfile::tempdir().unwrap();
@@ -403,12 +446,27 @@ mod tests {
             vec![("B", 1)]
         );
 
-        let reloaded = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
+        let log = std::fs::read_to_string(dir.path().join(STATS_FILE_NAME)).unwrap();
+        let lines: Vec<serde_json::Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("每行应为合法 JSON"))
+            .collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0]["candidate"], "A");
+        assert!(lines[0].get("firstCandidate").is_none());
+        assert_eq!(lines[1]["firstCandidate"], "A");
+
+        let restarted = SearchAccuracyStats::load(temp_storage(dir.path()));
+        let reloaded = restarted.snapshot();
         assert_eq!((reloaded.total, reloaded.success), (3, 2));
         assert_eq!(reloaded.top_launches.len(), 3);
         assert_eq!(reloaded.top_launches[0].candidate, "A");
         assert_eq!(reloaded.top_non_first_launches.len(), 1);
         assert_eq!(reloaded.top_non_first_launches[0].candidate, "B");
+
+        restarted.record("q-d", "D", "C:/Apps/D.exe", Some("A"));
+        let log = std::fs::read_to_string(dir.path().join(STATS_FILE_NAME)).unwrap();
+        assert_eq!(log.lines().count(), 4);
     }
 
     /// 排行按目标聚合：同一目标累计次数取最新显示名；非首项排行只含首位候选项字段有值的记录；超过上限截断。
@@ -438,7 +496,7 @@ mod tests {
         assert_eq!(snapshot.top_non_first_launches[0].count, 2);
     }
 
-    /// 缺失或损坏的统计文件按空统计启动，不阻断载入。
+    /// 缺失、损坏或截断尾行的统计日志按有效行启动，坏行触发原子修复清理。
     #[test]
     fn missing_or_corrupted_file_starts_empty() {
         let dir = tempfile::tempdir().unwrap();
@@ -447,11 +505,44 @@ mod tests {
         assert!(missing.top_launches.is_empty());
         assert!(missing.top_non_first_launches.is_empty());
 
-        std::fs::write(dir.path().join(STATS_FILE_NAME), "{not json").unwrap();
+        let path = dir.path().join(STATS_FILE_NAME);
+        std::fs::write(&path, "{not json").unwrap();
         let corrupted = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
         assert_eq!((corrupted.total, corrupted.success), (0, 0));
         assert!(corrupted.top_launches.is_empty());
         assert!(corrupted.top_non_first_launches.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+    }
+
+    /// 有效行之后的坏行与无换行截断尾行被跳过，文件原子修复为仅含有效行。
+    #[test]
+    fn invalid_and_truncated_lines_are_skipped_and_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATS_FILE_NAME);
+        let first = r#"{"query":"q-a","candidate":"A","target":"C:/Apps/A.exe"}"#;
+        let second =
+            r#"{"query":"q-b","candidate":"B","target":"C:/Apps/B.exe","firstCandidate":"A"}"#;
+        std::fs::write(
+            &path,
+            format!("{first}\n{{broken}}\n{second}\n{{\"query\":\"q-c\""),
+        )
+        .unwrap();
+
+        let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
+        assert_eq!((snapshot.total, snapshot.success), (2, 1));
+        assert_eq!(snapshot.top_launches.len(), 2);
+
+        let repaired = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = repaired.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(lines[0]).unwrap()["candidate"],
+            "A"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(lines[1]).unwrap()["firstCandidate"],
+            "A"
+        );
     }
 
     /// 导出写出聚合字段 + 按记录顺序排列的全量明细。
@@ -478,87 +569,9 @@ mod tests {
         assert_eq!(value["records"][0]["query"], "viv");
         assert_eq!(value["records"][0]["candidate"], "Vivaldi");
         assert_eq!(value["records"][0]["target"], "C:/Apps/Vivaldi.lnk");
-        assert!(value["records"][0].get("isFirst").is_none());
         assert!(value["records"][0].get("firstCandidate").is_none());
         assert_eq!(value["records"][1]["query"], "note");
         assert_eq!(value["records"][1]["candidate"], "Notepad");
         assert_eq!(value["records"][1]["firstCandidate"], "Vivaldi");
-        assert!(value["records"][1].get("isFirst").is_none());
-    }
-
-    /// 旧格式按最后一次非首位启动裁剪：删除该条及之前数据，并把剩余记录迁移为当前格式回写。
-    #[test]
-    fn legacy_entries_trimmed_through_last_miss_and_rewritten() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(STATS_FILE_NAME);
-        std::fs::write(
-            &path,
-            r#"{
-                "records": [
-                    { "query": "a", "candidate": "A", "target": "a", "isFirst": true },
-                    { "query": "b", "candidate": "B", "target": "b", "isFirst": false },
-                    { "query": "c", "candidate": "C", "target": "c", "isFirst": true },
-                    { "query": "d", "candidate": "D", "target": "d", "isFirst": false },
-                    { "query": "e", "candidate": "E", "target": "e", "isFirst": true }
-                ]
-            }"#,
-        )
-        .unwrap();
-
-        let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
-        assert_eq!((snapshot.total, snapshot.success), (1, 1));
-        assert_eq!(snapshot.top_launches[0].candidate, "E");
-        assert!(snapshot.top_non_first_launches.is_empty());
-
-        let value: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let records = value["records"].as_array().unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0]["candidate"], "E");
-        assert!(records[0].get("isFirst").is_none());
-        assert!(records[0].get("firstCandidate").is_none());
-    }
-
-    /// 旧格式全部为首位命中时保留全部记录，仅删除 isFirst 并转为当前格式。
-    #[test]
-    fn legacy_first_hit_entries_convert_without_trimming() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(STATS_FILE_NAME);
-        std::fs::write(
-            &path,
-            r#"{
-                "records": [
-                    { "query": "a", "candidate": "A", "target": "a", "isFirst": true },
-                    { "query": "b", "candidate": "B", "target": "b", "isFirst": true }
-                ]
-            }"#,
-        )
-        .unwrap();
-
-        let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
-        assert_eq!((snapshot.total, snapshot.success), (2, 2));
-        assert!(snapshot.top_non_first_launches.is_empty());
-
-        let value: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let records = value["records"].as_array().unwrap();
-        assert_eq!(records.len(), 2);
-        assert!(records.iter().all(|record| record.get("isFirst").is_none()));
-    }
-
-    /// 旧的纯聚合计数文件（无明细）按空统计载入：聚合由明细派生，无法还原历史明细。
-    #[test]
-    fn legacy_aggregate_file_loads_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(STATS_FILE_NAME),
-            r#"{ "total": 8, "success": 8, "lastIdentifier": "x" }"#,
-        )
-        .unwrap();
-
-        let snapshot = SearchAccuracyStats::load(temp_storage(dir.path())).snapshot();
-        assert_eq!((snapshot.total, snapshot.success), (0, 0));
-        assert!(snapshot.top_launches.is_empty());
-        assert!(snapshot.top_non_first_launches.is_empty());
     }
 }

@@ -1382,16 +1382,15 @@ async fn executed_candidate_records_accuracy() {
         ),
         ("测试应用", 1)
     );
-    let stored: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.path().join("search_accuracy.json")).expect("统计文件"),
-    )
-    .expect("统计 JSON");
-    let records = stored["records"].as_array().expect("明细数组");
+    let content =
+        std::fs::read_to_string(dir.path().join("search_accuracy.jsonl")).expect("统计文件");
+    let records: Vec<serde_json::Value> = content
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("统计行 JSON"))
+        .collect();
     assert_eq!(records.len(), 2);
     assert!(records[0].get("firstCandidate").is_none());
-    assert!(records[0].get("isFirst").is_none());
     assert_eq!(records[1]["firstCandidate"], "首位应用");
-    assert!(records[1].get("isFirst").is_none());
     assert_eq!(*emitted.lock(), vec![(1, 1), (2, 1)]);
 }
 

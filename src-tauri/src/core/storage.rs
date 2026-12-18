@@ -2,7 +2,8 @@
 //!
 //! 宿主功能模块（搜索统计、市场缓存、embedding 缓存）与插件本地存储实现
 //! （`StorageService`）共用的唯一文件读写机制：按作用域解析根目录、拒绝越界
-//! 相对路径、统一原子写。插件作用域仍由 PluginHandle 决定命名空间与调用契约。
+//! 相对路径、统一原子写，追加日志经 `open_append` 打开持久句柄追加。
+//! 插件作用域仍由 PluginHandle 决定命名空间与调用契约。
 
 use crate::utils::atomic_file::write_atomic;
 use crate::utils::file_prune::prune_by_mtime;
@@ -29,8 +30,8 @@ pub enum StorageArea {
 
 /// 宿主本地文件服务 —— 由 bootstrap 注入路径根，供宿主功能模块读写文件。
 ///
-/// 写入口唯一：所有写入都经原子写（先 `.tmp` 再 rename）；
-/// 外部输入（仓库名、附件名）进入路径前必须经 `resolve` 校验。
+/// 写入统一收敛：覆盖写经原子写（先 `.tmp` 再 rename），追加日志经 `open_append`
+/// 打开持久句柄逐行追加；外部输入（仓库名、附件名）进入路径前必须经 `resolve` 校验。
 /// 同时实现 plugin-api 的 `StorageService` 契约（固定 Data 作用域），
 /// 供 HostApi 的资源读写使用。
 #[derive(Clone)]
@@ -96,6 +97,20 @@ impl HostStorage {
     pub fn write_atomic(&self, area: StorageArea, rel: &str, bytes: &[u8]) -> io::Result<()> {
         let path = self.resolve(area, rel)?;
         write_atomic(&path, bytes)
+    }
+
+    /// 以追加模式打开文件（不存在时创建，父目录不存在时自动创建）。
+    /// 参数：area - 作用域；rel - 相对路径。
+    /// 返回：追加写句柄；目录创建或打开失败时返回 IO 错误。
+    pub fn open_append(&self, area: StorageArea, rel: &str) -> io::Result<std::fs::File> {
+        let path = self.resolve(area, rel)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
     }
 
     /// 删除文件；文件不存在视为成功。

@@ -42,6 +42,15 @@ pub fn collapse_repeated_spaces(input_text: &str) -> String {
     result
 }
 
+/// 归一化搜索文本（查询串与候选项关键字共用）：转小写并折叠多余空格。
+///
+/// 供搜索入口与候选关键字缓存构建时调用，保证后续匹配直接使用归一化结果。
+/// 参数：input_text - 原始文本。
+/// 返回：小写且连续空格折叠为单个、去除首尾空格的字符串。
+pub fn normalize_search_text(input_text: &str) -> String {
+    collapse_repeated_spaces(&input_text.to_lowercase())
+}
+
 /// 移除名称中的版本号（括号内容及空格后的「数字.数字」模式）。
 ///
 /// 与 legacy 版本的关键词预处理一致：`"PowerPoint 2024" → "PowerPoint"`、

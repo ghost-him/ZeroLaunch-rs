@@ -201,6 +201,8 @@
       "hits": "首個候選項命中 {success} / {total} 次",
       "errorRateLabel": "預測錯誤率",
       "misses": "非首位啟動 {miss} / {total} 次",
+      "substringRateLabel": "直接子字串匹配率",
+      "substringHits": "子字串匹配命中 {hits} / {eligible} 次，其餘 {extra} 次為目前演算法額外召回",
       "topLaunches": "最常啟動的軟體",
       "topNonFirstLaunches": "預測錯誤排行（非首項）",
       "launchCount": "{count} 次",

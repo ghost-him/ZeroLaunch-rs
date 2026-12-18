@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::core::parameter::TemplateParser;
+use crate::core::search_accuracy::QueryKeywordMatch;
+use crate::utils::normalize_search_text;
 use std::time::Instant;
 use tracing::{error, info, warn};
 use zerolaunch_plugin_api::{
@@ -267,8 +269,9 @@ impl SessionDispatcher {
         }
         // 执行耗时从确认入口开始计：用户感知的是「按回车到动作发生」的整体延迟。
         let started = Instant::now();
+        let normalized_query = normalize_search_text(query_text);
         // 候选快照后释放锁（record 对远端增强器经 RPC，不跨 await 持锁）
-        let (exec_ctx, candidate_snapshot) = {
+        let (exec_ctx, candidate_snapshot, accuracy_keyword_match) = {
             let cached = self.cached_candidates.read();
             let candidate = cached
                 .get_candidate(candidate_id)
@@ -281,7 +284,9 @@ impl SessionDispatcher {
                 parameter_snapshot: snapshot,
                 locale: self.current_locale(),
             };
-            (exec_ctx, cached.clone())
+            let accuracy_keyword_match =
+                QueryKeywordMatch::classify(&normalized_query, &candidate.keywords);
+            (exec_ctx, cached.clone(), accuracy_keyword_match)
         };
         // 准确率上下文：None 表示不计入；Some(None) 表示首位命中；
         // Some(Some(name)) 表示非首位启动，并记录列表首位候选项显示名。
@@ -341,6 +346,7 @@ impl SessionDispatcher {
                         &exec_ctx.display_name,
                         exec_ctx.target.payload(),
                         first_candidate.as_deref(),
+                        accuracy_keyword_match,
                     );
                     // 记录后广播最新快照：设置窗口的统计页据此实时刷新。
                     let emitter = self.search_accuracy_emitter.read().clone();

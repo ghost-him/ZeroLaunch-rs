@@ -201,6 +201,8 @@
       "hits": "First candidate hit {success} / {total} times",
       "errorRateLabel": "Prediction error rate",
       "misses": "Non-first launches {miss} / {total} times",
+      "substringRateLabel": "Direct substring match rate",
+      "substringHits": "Substring hits {hits} / {eligible}; {extra} extra recalled by the current algorithm",
       "topLaunches": "Most launched apps",
       "topNonFirstLaunches": "Mis-predicted picks (non-first)",
       "launchCount": "{count} launches",

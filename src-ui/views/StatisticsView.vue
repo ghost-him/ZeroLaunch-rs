@@ -22,6 +22,20 @@
         </section>
 
         <section class="stats-card">
+          <span class="card-label">{{ t('settings.statistics.substringRateLabel') }}</span>
+          <span class="card-value">{{ substringRateText }}</span>
+          <span class="card-hint">
+            {{
+              t('settings.statistics.substringHits', {
+                hits: data.substringMatches,
+                eligible: data.substringEligible,
+                extra: data.substringEligible - data.substringMatches,
+              })
+            }}
+          </span>
+        </section>
+
+        <section class="stats-card">
           <span class="card-label">{{ t('settings.statistics.topLaunches') }}</span>
           <ol v-if="data.topLaunches.length > 0" class="rank-list">
             <li
@@ -97,6 +111,8 @@ const exporting = ref(false)
 const data = ref<SearchAccuracySnapshot>({
   total: 0,
   success: 0,
+  substringMatches: 0,
+  substringEligible: 0,
   topLaunches: [],
   topNonFirstLaunches: [],
 })
@@ -116,6 +132,12 @@ const accuracyText = computed(() => {
 const errorRateText = computed(() => {
   if (data.value.total === 0) return '—'
   return `${(((data.value.total - data.value.success) / data.value.total) * 100).toFixed(1)}%`
+})
+
+/** 直接子串匹配率：可比较的非空查询为 0 时显示占位符。 */
+const substringRateText = computed(() => {
+  if (data.value.substringEligible === 0) return '—'
+  return `${((data.value.substringMatches / data.value.substringEligible) * 100).toFixed(1)}%`
 })
 
 /** 读取统计快照；失败时保留空数据并展示错误文案。 */

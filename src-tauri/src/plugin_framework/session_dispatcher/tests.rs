@@ -1310,7 +1310,7 @@ fn seed_app_candidate(dispatcher: &SessionDispatcher) -> CandidateId {
     candidate_id
 }
 
-/// 成功执行候选项后写入准确率统计：总次数 +1，首位命中时成功次数 +1，并更新排行。
+/// 成功执行候选项后写入准确率统计：总次数、首位命中、子串关系与排行均正确落盘。
 #[tokio::test]
 async fn executed_candidate_records_accuracy() {
     let dir = tempdir().expect("临时目录");
@@ -1337,7 +1337,7 @@ async fn executed_candidate_records_accuracy() {
             name: (*name).to_string(),
             icon: IconRequest::Path(String::new()),
             target: ExecutionTarget::App(format!("test.app.{}", index)),
-            keywords: Vec::new(),
+            keywords: vec![(*name).to_string()],
             bias: 0.0,
             trigger_keywords: Vec::new(),
         });
@@ -1349,7 +1349,14 @@ async fn executed_candidate_records_accuracy() {
     set_wake_setting(&dispatcher, false, true).await;
 
     dispatcher
-        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], Some(candidate_id))
+        .execute_candidate(
+            candidate_id,
+            0,
+            ACTION_EXECUTE,
+            " 测试 ",
+            &[],
+            Some(candidate_id),
+        )
         .await
         .expect("首个候选项执行应成功");
     dispatcher
@@ -1357,7 +1364,7 @@ async fn executed_candidate_records_accuracy() {
             candidate_id,
             0,
             ACTION_EXECUTE,
-            "",
+            "别的",
             &[],
             Some(first_candidate_id),
         )
@@ -1366,6 +1373,10 @@ async fn executed_candidate_records_accuracy() {
 
     let snapshot = stats.snapshot();
     assert_eq!((snapshot.total, snapshot.success), (2, 1));
+    assert_eq!(
+        (snapshot.substring_matches, snapshot.substring_eligible),
+        (1, 2)
+    );
     assert_eq!(snapshot.top_launches.len(), 1);
     assert_eq!(
         (
@@ -1390,7 +1401,11 @@ async fn executed_candidate_records_accuracy() {
         .collect();
     assert_eq!(records.len(), 2);
     assert!(records[0].get("firstCandidate").is_none());
+    assert_eq!(records[0]["keywordMatch"]["kind"], "substring");
+    assert_eq!(records[0]["keywordMatch"]["keyword"], "测试应用");
+    assert_eq!(records[0]["keywordMatch"]["exact"], false);
     assert_eq!(records[1]["firstCandidate"], "首位应用");
+    assert_eq!(records[1]["keywordMatch"]["kind"], "noSubstring");
     assert_eq!(*emitted.lock(), vec![(1, 1), (2, 1)]);
 }
 

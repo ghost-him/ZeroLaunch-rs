@@ -15,7 +15,7 @@ use crate::core::config::exclusion_settings::{
     exclusion_settings_to_rules, ExclusionKind, ExclusionRuleEntry, ExclusionSettings,
     EXCLUSION_CONFIG_ID,
 };
-use crate::utils::collapse_repeated_spaces;
+use crate::utils::{collapse_repeated_spaces, normalize_search_text};
 
 /// 推导「按目录隐藏」的规则值：路径类候选取其所在目录，非路径类候选没有文件夹语义。
 ///
@@ -65,16 +65,23 @@ impl SessionDispatcher {
 
     /// 生成沉浸式插件候选项：启用的 Panel 形态插件 → 完整候选。
     /// keywords = 插件 trigger_keywords + 名称（Panel 形态下触发词语义为候选搜索
-    /// 关键字）；图标为插件元数据 data URL（IconRequest::Data 直通图标链路）。
+    /// 关键字，统一归一化为小写并折叠空格）；图标为插件元数据 data URL。
     pub(crate) fn build_plugin_candidates(&self) -> Vec<SearchCandidate> {
         let mut plugin_candidates = Vec::new();
         for meta in self.plugin_registry.get_all_metadata() {
             if meta.mode != PluginMode::Panel || !self.is_plugin_enabled(&meta.id) {
                 continue;
             }
-            let mut keywords = meta.trigger.keywords().to_vec();
-            if !keywords.iter().any(|k| k.eq_ignore_ascii_case(&meta.name)) {
-                keywords.push(meta.name.clone());
+            let mut keywords = Vec::new();
+            for keyword in meta.trigger.keywords() {
+                let normalized = normalize_search_text(keyword);
+                if !keywords.contains(&normalized) {
+                    keywords.push(normalized);
+                }
+            }
+            let normalized_name = normalize_search_text(&meta.name);
+            if !keywords.contains(&normalized_name) {
+                keywords.push(normalized_name);
             }
             plugin_candidates.push(SearchCandidate {
                 id: 0,

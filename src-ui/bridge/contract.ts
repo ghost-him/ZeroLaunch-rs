@@ -217,6 +217,10 @@ export interface SearchAccuracySnapshot {
   total: number
   /** 其中用户列表第 1 项被启动的次数。 */
   success: number
+  /** 查询串是目标候选项搜索关键字子串的启动次数（空查询不计）。 */
+  substringMatches: number
+  /** 参与直接子串匹配率分母的启动次数（非空查询且已记录关系）。 */
+  substringEligible: number
   /** 启动次数最多的软件排行（次数降序，最多 10 项）。 */
   topLaunches: SearchAccuracyRankingEntry[]
   /** 非首位启动次数最多的软件排行（仅统计首位候选项字段有值的记录）。 */

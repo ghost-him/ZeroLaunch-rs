@@ -1,5 +1,5 @@
 use crate::core::bias_rule::BiasRule;
-use crate::utils::{collapse_repeated_spaces, remove_version_number};
+use crate::utils::{collapse_repeated_spaces, normalize_search_text, remove_version_number};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -99,7 +99,7 @@ impl CandidatePipeline {
     }
 
     /// 对单个候选运行完整关键字处理流水线（纯函数，值进值出）：
-    /// 保留候选自带 keywords → 名称派生（优化器链）→ 注入器 → 去重 → 固定偏置。
+    /// 保留候选自带 keywords → 名称派生（优化器链）→ 注入器 → 归一化去重 → 固定偏置。
     /// `sorted` / `injectors` 由调用方一次性构建传入。
     pub async fn process_candidate(
         &self,
@@ -112,6 +112,10 @@ impl CandidatePipeline {
         for injector in injectors {
             keywords.extend(injector.inject_keywords(&candidate).await);
         }
+        let keywords = keywords
+            .into_iter()
+            .map(|keyword| normalize_search_text(&keyword))
+            .collect();
         candidate.keywords = Self::deduplicate_keywords(keywords);
         let target = candidate.target.payload().to_ascii_lowercase();
         if let Some(bias) = self.bias_rules.get(&target) {
@@ -245,7 +249,8 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use zerolaunch_plugin_api::config::{ComponentCore, ComponentType, SettingDefinition};
-    use zerolaunch_plugin_api::KeywordInputSource;
+    use zerolaunch_plugin_api::services::IconRequest;
+    use zerolaunch_plugin_api::{ExecutionTarget, KeywordInputSource};
 
     #[async_trait]
     impl Configurable for MarkerOptimizer {
@@ -409,5 +414,22 @@ mod tests {
             !out.iter().any(|k| k.ends_with("2024-nb")),
             "NormalizedBase 产物不应携带版本号: {out:?}"
         );
+    }
+
+    /// 候选进入缓存前，自带关键字与名称派生关键字统一小写并折叠多余空格后去重。
+    #[tokio::test]
+    async fn process_candidate_normalizes_keywords() {
+        let pipeline = CandidatePipeline::new();
+        let candidate = SearchCandidate {
+            id: 0,
+            name: "  My   App ".to_string(),
+            icon: IconRequest::Path(String::new()),
+            target: ExecutionTarget::App("test.app".to_string()),
+            keywords: vec!["  ALIAS   One ".to_string(), "Alias One".to_string()],
+            bias: 0.0,
+            trigger_keywords: Vec::new(),
+        };
+        let processed = pipeline.process_candidate(candidate, &[], &[]).await;
+        assert_eq!(processed.keywords, vec!["alias one", "my app"]);
     }
 }

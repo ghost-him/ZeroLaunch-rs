@@ -8549,7 +8549,7 @@ dependencies = [
 
 [[package]]
 name = "zerolaunch-cli"
-version = "1.5.12"
+version = "1.5.13"
 dependencies = [
  "anyhow",
  "clap",
@@ -8676,7 +8676,7 @@ dependencies = [
 
 [[package]]
 name = "zerolaunch-rs"
-version = "1.5.12"
+version = "1.5.13"
 dependencies = [
  "anyhow",
  "async-openai",

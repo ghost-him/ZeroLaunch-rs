@@ -1,88 +1,168 @@
 <template>
   <div class="stats-view">
-    <SettingsPageHeader :title="t('settings.sidebar.statistics')" />
+    <SettingsPageHeader
+      :title="t('settings.sidebar.statistics')"
+      :description="t('settings.statistics.description')"
+    >
+      <template #actions>
+        <n-button
+          size="small"
+          :loading="exporting"
+          :title="t('settings.statistics.exportHint')"
+          @click="exportData"
+        >
+          {{ t('settings.statistics.exportAction') }}
+        </n-button>
+      </template>
+    </SettingsPageHeader>
+
     <div class="stats-shell">
-      <n-spin v-if="loading" :size="24" class="stats-loading" />
+      <div v-if="loading" class="stats-loading">
+        <n-spin :size="24" />
+      </div>
+
+      <n-alert v-else-if="loadError" type="error" show-icon>
+        {{ loadError }}
+      </n-alert>
+
+      <n-card v-else-if="data.total === 0">
+        <n-empty :description="t('settings.statistics.empty')">
+          <template #icon>
+            <ChartBar :size="40" />
+          </template>
+        </n-empty>
+      </n-card>
 
       <template v-else>
-        <section class="stats-hero">
-          <span class="hero-label">{{ t('settings.statistics.accuracyLabel') }}</span>
-          <span class="hero-value">{{ accuracyText }}</span>
-          <span class="hero-sub">
-            {{ t('settings.statistics.hits', { success: data.success, total: data.total }) }}
-          </span>
-        </section>
-
-        <section class="stats-card">
-          <span class="card-label">{{ t('settings.statistics.errorRateLabel') }}</span>
-          <span class="card-value">{{ errorRateText }}</span>
-          <span class="card-hint">
-            {{ t('settings.statistics.misses', { miss: data.total - data.success, total: data.total }) }}
-          </span>
-        </section>
-
-        <section class="stats-card">
-          <span class="card-label">{{ t('settings.statistics.substringRateLabel') }}</span>
-          <span class="card-value">{{ substringRateText }}</span>
-          <span class="card-hint">
-            {{
-              t('settings.statistics.substringHits', {
-                hits: data.substringMatches,
-                eligible: data.substringEligible,
-                extra: data.substringEligible - data.substringMatches,
-              })
-            }}
-          </span>
-        </section>
-
-        <section class="stats-card">
-          <span class="card-label">{{ t('settings.statistics.topLaunches') }}</span>
-          <ol v-if="data.topLaunches.length > 0" class="rank-list">
-            <li
-              v-for="(item, index) in data.topLaunches"
-              :key="`${item.candidate}-${index}`"
-              class="rank-row"
-            >
-              <span class="rank-index">{{ index + 1 }}</span>
-              <span class="rank-name" :title="item.candidate">{{ item.candidate }}</span>
-              <span class="rank-count">
-                {{ t('settings.statistics.launchCount', { count: item.count }) }}
-              </span>
-            </li>
-          </ol>
-          <span v-else class="card-hint">{{ t('settings.statistics.noRecord') }}</span>
-        </section>
-
-        <section class="stats-card">
-          <span class="card-label">{{ t('settings.statistics.topNonFirstLaunches') }}</span>
-          <ol v-if="data.topNonFirstLaunches.length > 0" class="rank-list">
-            <li
-              v-for="(item, index) in data.topNonFirstLaunches"
-              :key="`${item.candidate}-${index}`"
-              class="rank-row"
-            >
-              <span class="rank-index">{{ index + 1 }}</span>
-              <span class="rank-name" :title="item.candidate">{{ item.candidate }}</span>
-              <span class="rank-count">
-                {{ t('settings.statistics.launchCount', { count: item.count }) }}
-              </span>
-            </li>
-          </ol>
-          <span v-else class="card-hint">{{ t('settings.statistics.noNonFirstRecord') }}</span>
-        </section>
-
-        <section class="stats-card stats-card-row">
-          <div class="card-text">
-            <span class="card-label">{{ t('settings.statistics.exportTitle') }}</span>
-            <span class="card-hint">{{ t('settings.statistics.exportHint') }}</span>
+        <n-card
+          size="large"
+          content-style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px;"
+        >
+          <div class="hero-copy">
+            <span class="hero-label">{{ t('settings.statistics.accuracyLabel') }}</span>
+            <span class="hero-value">{{ accuracyText }}</span>
+            <span class="hero-sub">
+              {{ t('settings.statistics.hits', { success: data.success, total: data.total }) }}
+            </span>
           </div>
-          <n-button size="small" :loading="exporting" @click="exportData">
-            {{ t('settings.statistics.exportAction') }}
-          </n-button>
-        </section>
+          <div class="hero-gauge" aria-hidden="true">
+            <n-progress
+              type="circle"
+              :percentage="accuracyPercent"
+              :stroke-width="10"
+              :color="themeVars.primaryColor"
+            >
+              <Target :size="24" class="gauge-icon" />
+            </n-progress>
+          </div>
+        </n-card>
 
-        <p v-if="loadError" class="stats-error">{{ loadError }}</p>
-        <p v-else-if="data.total === 0" class="stats-empty">{{ t('settings.statistics.empty') }}</p>
+        <n-card
+          content-style="display: flex; flex-direction: column; gap: 10px;"
+        >
+          <div class="card-head">
+            <span class="card-label">
+              {{ t('settings.statistics.substringRateLabel') }}<HelpTip
+                :text="t('settings.statistics.substringRateTip')"
+              />
+            </span>
+            <span class="card-value">{{ substringRateText }}</span>
+          </div>
+          <n-progress
+            type="line"
+            :percentage="substringPercent"
+            :height="6"
+            :show-indicator="false"
+            :color="themeVars.primaryColor"
+          />
+          <span class="card-hint">{{ substringHint }}</span>
+        </n-card>
+
+        <div class="rank-grid">
+          <n-card
+            class="rank-card"
+            content-style="display: flex; flex-direction: column; gap: 10px;"
+          >
+            <span class="card-label">{{ t('settings.statistics.topLaunches') }}</span>
+            <ol v-if="data.topLaunches.length > 0" class="rank-list">
+              <li
+                v-for="(item, index) in data.topLaunches"
+                :key="`${item.candidate}-${index}`"
+                class="rank-row"
+              >
+                <n-tag
+                  class="rank-index"
+                  size="small"
+                  round
+                  :bordered="false"
+                  :type="index === 0 ? 'primary' : 'default'"
+                >
+                  {{ index + 1 }}
+                </n-tag>
+                <div class="rank-body">
+                  <div class="rank-line">
+                    <span class="rank-name" :title="item.candidate">{{ item.candidate }}</span>
+                    <span class="rank-count">
+                      {{ t('settings.statistics.launchCount', { count: item.count }) }}
+                    </span>
+                  </div>
+                  <n-progress
+                    type="line"
+                    :percentage="rankPercent(item.count, topLaunchesMax)"
+                    :height="4"
+                    :show-indicator="false"
+                    :color="themeVars.primaryColor"
+                  />
+                </div>
+              </li>
+            </ol>
+            <n-text v-else depth="3" class="rank-empty">
+              {{ t('settings.statistics.noRecord') }}
+            </n-text>
+          </n-card>
+
+          <n-card
+            class="rank-card"
+            content-style="display: flex; flex-direction: column; gap: 10px;"
+          >
+            <span class="card-label">{{ t('settings.statistics.topNonFirstLaunches') }}</span>
+            <ol v-if="data.topNonFirstLaunches.length > 0" class="rank-list">
+              <li
+                v-for="(item, index) in data.topNonFirstLaunches"
+                :key="`${item.candidate}-${index}`"
+                class="rank-row"
+              >
+                <n-tag
+                  class="rank-index"
+                  size="small"
+                  round
+                  :bordered="false"
+                  :type="index === 0 ? 'primary' : 'default'"
+                >
+                  {{ index + 1 }}
+                </n-tag>
+                <div class="rank-body">
+                  <div class="rank-line">
+                    <span class="rank-name" :title="item.candidate">{{ item.candidate }}</span>
+                    <span class="rank-count">
+                      {{ t('settings.statistics.launchCount', { count: item.count }) }}
+                    </span>
+                  </div>
+                  <n-progress
+                    type="line"
+                    :percentage="rankPercent(item.count, topNonFirstMax)"
+                    :height="4"
+                    :show-indicator="false"
+                    :color="themeVars.errorColor"
+                  />
+                </div>
+              </li>
+            </ol>
+            <n-text v-else depth="3" class="rank-empty">
+              {{ t('settings.statistics.noNonFirstRecord') }}
+            </n-text>
+          </n-card>
+        </div>
       </template>
     </div>
   </div>
@@ -92,7 +172,20 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingsPageHeader from '../components/settings/SettingsPageHeader.vue'
-import { NButton, NSpin, useMessage } from 'naive-ui'
+import HelpTip from '../components/settings/HelpTip.vue'
+import {
+  NAlert,
+  NButton,
+  NCard,
+  NEmpty,
+  NProgress,
+  NSpin,
+  NTag,
+  NText,
+  useMessage,
+  useThemeVars,
+} from 'naive-ui'
+import { ChartBar, Target } from 'lucide-vue-next'
 import {
   pickStatsExportPath,
   statsExportSearchAccuracy,
@@ -104,6 +197,8 @@ import { formatErrorMessage } from '../utils/errors'
 
 const { t } = useI18n()
 const message = useMessage()
+/** Naive UI 主题变量：主色绿与错误色随浅/暗主题切换，保证与框架组件一致。 */
+const themeVars = useThemeVars()
 
 const loading = ref(true)
 const loadError = ref<string | null>(null)
@@ -128,19 +223,66 @@ const accuracyText = computed(() => {
   return `${((data.value.success / data.value.total) * 100).toFixed(1)}%`
 })
 
-/** 预测错误率：非首位启动次数占总成功启动次数的比例。 */
-const errorRateText = computed(() => {
-  if (data.value.total === 0) return '—'
-  return `${(((data.value.total - data.value.success) / data.value.total) * 100).toFixed(1)}%`
-})
-
-/** 直接子串匹配率：可比较的非空查询为 0 时显示占位符。 */
+/** 首位命中记录中的传统算法匹配率：可比较的首位命中为 0 时显示占位符。 */
 const substringRateText = computed(() => {
   if (data.value.substringEligible === 0) return '—'
   return `${((data.value.substringMatches / data.value.substringEligible) * 100).toFixed(1)}%`
 })
 
-/** 读取统计快照；失败时保留空数据并展示错误文案。 */
+/** 环形进度百分比（0–100），无样本时为 0。 */
+const accuracyPercent = computed(() => {
+  if (data.value.total === 0) return 0
+  const ratio = Math.min(1, Math.max(0, data.value.success / data.value.total))
+  return Number((ratio * 100).toFixed(1))
+})
+
+/** 首位命中记录中的直接子串匹配进度（0–100），无有效样本时为 0。 */
+const substringPercent = computed(() => {
+  if (data.value.substringEligible === 0) return 0
+  const ratio = Math.min(1, Math.max(0, data.value.substringMatches / data.value.substringEligible))
+  return Number((ratio * 100).toFixed(1))
+})
+
+/** 首位命中记录中未直接匹配、由匹配算法进一步联想找到的次数。 */
+const substringExtra = computed(
+  () => data.value.substringEligible - data.value.substringMatches,
+)
+
+/** 传统算法匹配率说明：区分无首位命中、存在智能联想与全部直接匹配三种表述。 */
+const substringHint = computed(() => {
+  if (data.value.substringEligible === 0) {
+    return t('settings.statistics.substringHitsNoFirstHit')
+  }
+  const extra = substringExtra.value
+  return t(
+    extra > 0
+      ? 'settings.statistics.substringHits'
+      : 'settings.statistics.substringHitsAllDirect',
+    {
+      hits: data.value.substringMatches,
+      eligible: data.value.substringEligible,
+      extra,
+    },
+  )
+})
+
+/** 最常启动排行的最大次数，作为相对进度的满格基准（空列表按 1 处理避免除零）。 */
+const topLaunchesMax = computed(() =>
+  Math.max(1, ...data.value.topLaunches.map((item) => item.count)),
+)
+
+/** 非首位启动排行的最大次数，作为相对进度的满格基准（空列表按 1 处理避免除零）。 */
+const topNonFirstMax = computed(() =>
+  Math.max(1, ...data.value.topNonFirstLaunches.map((item) => item.count)),
+)
+
+/** 排行项相对榜首的进度百分比（0–100）。 */
+function rankPercent(count: number, max: number): number {
+  if (count <= 0) return 0
+  return Number((Math.min(1, count / max) * 100).toFixed(1))
+}
+
+/** 读取统计快照；失败时展示错误文案（已收到实时推送时以实时数据为准）。 */
 async function load() {
   loading.value = true
   loadError.value = null
@@ -149,7 +291,10 @@ async function load() {
     // 事件先到说明 fetched 已过期：实时数据优先。
     if (!liveReceived) data.value = fetched
   } catch (e) {
-    loadError.value = t('settings.statistics.loadFailed', { message: formatErrorMessage(e) })
+    // 实时推送已到达时不再用初始化失败覆盖界面。
+    if (!liveReceived) {
+      loadError.value = t('settings.statistics.loadFailed', { message: formatErrorMessage(e) })
+    }
   } finally {
     loading.value = false
   }
@@ -173,6 +318,7 @@ async function exportData() {
 onMounted(async () => {
   unlistenStats = await onSearchAccuracyUpdated((snapshot) => {
     liveReceived = true
+    loadError.value = null
     data.value = snapshot
     loading.value = false
   })
@@ -199,22 +345,22 @@ onUnmounted(() => {
 .stats-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
 }
 
 .stats-loading {
-  padding: 24px 0;
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
 }
 
-.stats-hero {
+.hero-copy {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 20px 24px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  background-color: var(--bg-secondary);
+  gap: 6px;
+  flex: 1;
+  min-width: 220px;
 }
 
 .hero-label {
@@ -224,8 +370,10 @@ onUnmounted(() => {
 
 .hero-value {
   font-size: var(--settings-display-size);
-  font-weight: 600;
+  font-weight: 700;
+  line-height: 1.1;
   color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .hero-sub {
@@ -233,44 +381,51 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.stats-card {
+.hero-gauge {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 16px 24px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  background-color: var(--bg-secondary);
+  flex-shrink: 0;
 }
 
-.stats-card-row {
-  flex-direction: row;
-  align-items: center;
+.gauge-icon {
+  color: var(--text-secondary);
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
-}
-
-.card-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+  gap: 12px;
 }
 
 .card-label {
   font-size: var(--font-size-base);
-  color: var(--text-secondary);
-}
-
-.card-hint {
-  font-size: var(--font-size-sm);
+  font-weight: 500;
   color: var(--text-secondary);
 }
 
 .card-value {
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+  line-height: 1.2;
   color: var(--text-primary);
-  word-break: break-all;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-hint {
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* 两张排行卡并排；窄窗口自动堆叠 */
+.rank-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.rank-card {
+  min-width: 0;
 }
 
 .rank-list {
@@ -279,46 +434,56 @@ onUnmounted(() => {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
 }
 
 .rank-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
 }
 
 .rank-index {
-  min-width: 18px;
-  color: var(--text-secondary);
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 
-.rank-name {
+.rank-body {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rank-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--font-size-md);
+}
+
+.rank-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-primary);
 }
 
 .rank-count {
-  color: var(--text-secondary);
   white-space: nowrap;
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.stats-empty {
-  margin: 0;
+.rank-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 0;
   font-size: var(--font-size-md);
-  color: var(--text-secondary);
-}
-
-.stats-error {
-  margin: 0;
-  font-size: var(--font-size-md);
-  color: var(--text-error);
 }
 </style>

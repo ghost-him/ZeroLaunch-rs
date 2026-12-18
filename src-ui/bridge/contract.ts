@@ -211,15 +211,15 @@ export interface SearchAccuracyRankingEntry {
   count: number
 }
 
-/** 搜索准确率统计快照（对应后端 SearchAccuracySnapshot）；准确率由 success / total 计算。 */
+/** 搜索准确率统计快照（对应后端 SearchAccuracySnapshot）；准确率由 success / total 计算，子串匹配率仅统计首位命中记录。 */
 export interface SearchAccuracySnapshot {
   /** 候选项被成功启动的总次数。 */
   total: number
   /** 其中用户列表第 1 项被启动的次数。 */
   success: number
-  /** 查询串是目标候选项搜索关键字子串的启动次数（空查询不计）。 */
+  /** 首位命中记录中，查询串是目标候选项搜索关键字子串的次数（空查询与非首位启动不计）。 */
   substringMatches: number
-  /** 参与直接子串匹配率分母的启动次数（非空查询且已记录关系）。 */
+  /** 参与直接子串匹配率分母的首位命中记录次数（非空查询且已记录关系）。 */
   substringEligible: number
   /** 启动次数最多的软件排行（次数降序，最多 10 项）。 */
   topLaunches: SearchAccuracyRankingEntry[]

@@ -1,7 +1,8 @@
 //! 搜索准确率统计 IPC 命令。
 //!
 //! 只读消费 bootstrap 注入的 `SearchAccuracyStats`；首位命中率由前端按
-//! success / total 计算，直接子串匹配率按 substringMatches / substringEligible 计算。
+//! success / total 计算，直接子串匹配率按首位命中记录内的 substringMatches /
+//! substringEligible 计算。
 //! 导出路径由前端保存对话框选定后传入，本命令只写该文件。
 
 use crate::commands::bridge_error::{BridgeError, WithTraceId};
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use tauri::State;
 use tracing::Span;
 
-/// 返回搜索准确率统计快照（总次数、首位命中次数、子串匹配计数、启动排行与非首位启动排行）。
+/// 返回搜索准确率统计快照（总次数、首位命中次数、首位命中内的子串匹配计数、启动排行与非首位启动排行）。
 #[tauri::command]
 pub fn stats_get_search_accuracy(state: State<'_, Arc<AppState>>) -> SearchAccuracySnapshot {
     state.get_search_accuracy().snapshot()

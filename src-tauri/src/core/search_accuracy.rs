@@ -80,7 +80,7 @@ impl QueryKeywordMatch {
         matches!(self, Self::Substring { .. })
     }
 
-    /// 是否参与直接子串匹配率分母（空查询与缺失记录不参与）。
+    /// 是否参与直接子串匹配率分母（空查询与缺失记录不参与；聚合侧仅统计首位命中记录）。
     fn is_eligible(&self) -> bool {
         matches!(self, Self::Substring { .. } | Self::NoSubstring)
     }
@@ -147,7 +147,7 @@ pub struct SearchAccuracyRankingEntry {
 /// 搜索准确率快照 —— 下发前端的只读投影（跨 IPC 序列化，键名为 camelCase）。
 ///
 /// 仅由 `AccuracyState::to_snapshot` 构造，命令层直接透传；
-/// 首位命中率由前端用 `success / total` 得出，直接子串匹配率用
+/// 首位命中率由前端用 `success / total` 得出，直接子串匹配率由首位命中记录中的
 /// `substringMatches / substringEligible` 得出。
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchAccuracySnapshot {
@@ -157,10 +157,10 @@ pub struct SearchAccuracySnapshot {
     /// 其中排序列表第 1 项被启动的次数。
     #[serde(rename = "success")]
     pub success: u64,
-    /// 查询串是目标候选项搜索关键字子串的启动次数（空查询不计）。
+    /// 首位命中记录中，查询串是目标候选项搜索关键字子串的次数（空查询与非首位启动不计）。
     #[serde(rename = "substringMatches")]
     pub substring_matches: u64,
-    /// 参与直接子串匹配率分母的启动次数（非空查询且已记录关系）。
+    /// 参与直接子串匹配率分母的首位命中记录次数（非空查询且已记录关系）。
     #[serde(rename = "substringEligible")]
     pub substring_eligible: u64,
     /// 启动次数最多的软件排行（按目标聚合，次数降序，最多 `TOP_RANKING_LIMIT` 项）。
@@ -235,15 +235,18 @@ impl AccuracyState {
 
     /// 投影为 IPC 快照（本投影的唯一构造入口；聚合计数与排行由明细派生）。
     fn to_snapshot(&self) -> SearchAccuracySnapshot {
+        // 直接子串匹配率只统计首位命中记录：非首位启动反映排序结果，不纳入匹配质量口径。
         let substring_eligible = self
             .records
             .iter()
+            .filter(|entry| entry.first_candidate.is_none())
             .filter_map(|entry| entry.keyword_match.as_ref())
             .filter(|relation| relation.is_eligible())
             .count() as u64;
         let substring_matches = self
             .records
             .iter()
+            .filter(|entry| entry.first_candidate.is_none())
             .filter_map(|entry| entry.keyword_match.as_ref())
             .filter(|relation| relation.is_substring())
             .count() as u64;
@@ -334,7 +337,7 @@ impl SearchAccuracyStats {
         };
         let snapshot = stats.snapshot();
         debug!(
-            "搜索准确率统计已载入: {:?}, 启动 {} 次 / 首位命中 {} 次 / 子串命中 {} 次",
+            "搜索准确率统计已载入: {:?}, 启动 {} 次 / 首位命中 {} 次 / 首位命中内直接子串 {} 次",
             path, snapshot.total, snapshot.success, snapshot.substring_matches
         );
         stats
@@ -562,7 +565,7 @@ mod tests {
         assert_eq!((snapshot.total, snapshot.success), (3, 2));
         assert_eq!(
             (snapshot.substring_matches, snapshot.substring_eligible),
-            (1, 2)
+            (1, 1)
         );
         assert_eq!(
             snapshot
@@ -602,7 +605,7 @@ mod tests {
         assert_eq!((reloaded.total, reloaded.success), (3, 2));
         assert_eq!(
             (reloaded.substring_matches, reloaded.substring_eligible),
-            (1, 2)
+            (1, 1)
         );
         assert_eq!(reloaded.top_launches.len(), 3);
         assert_eq!(reloaded.top_launches[0].candidate, "A");
@@ -649,6 +652,67 @@ mod tests {
         assert_eq!(
             QueryKeywordMatch::classify("", &keywords),
             QueryKeywordMatch::EmptyQuery
+        );
+    }
+
+    /// 直接子串匹配率只统计首位命中记录：非首位启动与空查询均不计入分子或分母。
+    #[test]
+    fn substring_counts_only_first_candidate_hits() {
+        let dir = tempfile::tempdir().unwrap();
+        let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
+
+        // 首位命中 + 子串命中：计入分子与分母。
+        stats.record(
+            "app",
+            "App",
+            "C:/Apps/App.exe",
+            None,
+            QueryKeywordMatch::Substring {
+                keyword: "app".to_string(),
+                exact: true,
+            },
+        );
+        // 首位命中 + 非子串：只计入分母。
+        stats.record(
+            "apx",
+            "App",
+            "C:/Apps/App.exe",
+            None,
+            QueryKeywordMatch::NoSubstring,
+        );
+        // 非首位命中 + 子串：分子分母均不计入。
+        stats.record(
+            "app",
+            "App",
+            "C:/Apps/App.exe",
+            Some("首位应用"),
+            QueryKeywordMatch::Substring {
+                keyword: "app".to_string(),
+                exact: true,
+            },
+        );
+        // 非首位命中 + 非子串：分子分母均不计入。
+        stats.record(
+            "apx",
+            "App",
+            "C:/Apps/App.exe",
+            Some("首位应用"),
+            QueryKeywordMatch::NoSubstring,
+        );
+        // 首位命中 + 空查询：分子分母均不计入。
+        stats.record(
+            "",
+            "App",
+            "C:/Apps/App.exe",
+            None,
+            QueryKeywordMatch::EmptyQuery,
+        );
+
+        let snapshot = stats.snapshot();
+        assert_eq!((snapshot.total, snapshot.success), (5, 3));
+        assert_eq!(
+            (snapshot.substring_matches, snapshot.substring_eligible),
+            (1, 2)
         );
     }
 
@@ -793,7 +857,7 @@ mod tests {
         assert_eq!(value["total"], 3);
         assert_eq!(value["success"], 2);
         assert_eq!(value["substringMatches"], 2);
-        assert_eq!(value["substringEligible"], 3);
+        assert_eq!(value["substringEligible"], 2);
         assert!(value.get("lastIdentifier").is_none());
         assert_eq!(value["topLaunches"][0]["candidate"], "Vivaldi");
         assert_eq!(value["topLaunches"][0]["count"], 2);

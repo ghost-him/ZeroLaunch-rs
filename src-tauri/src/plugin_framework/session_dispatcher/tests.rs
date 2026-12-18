@@ -1375,7 +1375,7 @@ async fn executed_candidate_records_accuracy() {
     assert_eq!((snapshot.total, snapshot.success), (2, 1));
     assert_eq!(
         (snapshot.substring_matches, snapshot.substring_eligible),
-        (1, 2)
+        (1, 1)
     );
     assert_eq!(snapshot.top_launches.len(), 1);
     assert_eq!(

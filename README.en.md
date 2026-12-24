@@ -5,213 +5,73 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/hero-en-dark.svg">
-    <img src="./assets/readme/hero-en.svg" width="100%" alt="ZeroLaunch-rs: type fast, mistype, still launches. Illustrated: typing a scrambled word like chorem in the search panel, Chrome still ranks first.">
+    <img src="./assets/readme/hero-en.svg" width="100%" alt="ZeroLaunch-rs: type fast, mistype, still launches.">
   </picture>
 </h1>
 
 <p align="center">
-  <a href="./LICENSE.txt"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License: GPL-3.0-only"></a>
+  A Windows keyboard launcher with built-in typo tolerance and anti-crowding ranking.<br>
+  Runs fully locally, every setting has a UI, ready out of the box.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ghost-him/ZeroLaunch-rs/releases/latest"><img src="https://img.shields.io/github/v/release/ghost-him/ZeroLaunch-rs?label=release&color=0E7C74" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows-0078D6" alt="Platform: Windows">
-  <img src="https://img.shields.io/badge/built_with-Tauri_2_Rust_Vue-654FF0" alt="Built with Tauri 2, Rust and Vue">
-  <a href="https://github.com/ghost-him/ZeroLaunch-rs/releases/latest"><img src="https://img.shields.io/github/v/release/ghost-him/ZeroLaunch-rs?label=version&color=0E7C74" alt="Latest release"></a>
-  <a href="https://github.com/ghost-him/ZeroLaunch-rs/stargazers"><img src="https://img.shields.io/github/stars/ghost-him/ZeroLaunch-rs?style=social" alt="GitHub stars"></a>
-  <a href="https://gitee.com/ghost-him/ZeroLaunch-rs/stargazers"><img src="https://gitee.com/ghost-him/ZeroLaunch-rs/badge/star.svg?theme=dark" alt="Gitee stars"></a>
+  <a href="./LICENSE.txt"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License: GPL-3.0-only"></a>
+  <a href="https://github.com/ghost-him/ZeroLaunch-rs/stargazers"><img src="https://img.shields.io/github/stars/ghost-him/ZeroLaunch-rs?style=social" alt="GitHub Stars"></a>
+  <a href="https://gitee.com/ghost-him/ZeroLaunch-rs/stargazers"><img src="https://gitee.com/ghost-him/ZeroLaunch-rs/badge/star.svg?theme=white" alt="Gitee Stars"></a>
 </p>
 
 <p align="center">
-  <strong>ZeroLaunch-rs is a keyboard launcher for Windows.</strong><br>
-  For people who live on the keyboard: press <kbd>Alt</kbd>+<kbd>Space</kbd> to bring it up, type a few letters, <kbd>Enter</kbd> to launch;<br>
-  typo while moving fast? No problem: the thing you're after is probably still at number one.
-</p>
-
-<p align="center">
-  <a href="https://github.com/ghost-him/ZeroLaunch-rs">GitHub</a> ·
-  <a href="https://gitee.com/ghost-him/ZeroLaunch-rs">Gitee</a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/ghost-him/ZeroLaunch-rs/releases/latest"><strong>Download the latest version</strong></a>
-</p>
-
-<p align="center">
-  <a href="#proof">Typos still hit</a> ·
-  <a href="#quickstart">Up in 60 seconds</a> ·
-  <a href="#search-scope">What you can search</a> ·
-  <a href="#capabilities">Core capabilities</a> ·
-  <a href="#how">How it works</a> ·
+  <a href="#demo">Demo</a> ·
+  <a href="#why">Why it's different</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#features">What it does</a> ·
   <a href="#extend">Extend</a> ·
-  <a href="#contribute">Contribute</a>
+  <a href="#docs">Docs</a>
 </p>
 
-<a id="proof"></a>
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/section-proof-dark.svg">
-    <img src="./assets/readme/section-proof.svg" width="100%" alt="">
-  </picture>
-</p>
+---
 
-## Typos still hit
+<a id="demo"></a>
 
-If you type fast, you've probably hit this failure: you mean to search `chrome`, your fingers slip and type `chorem`, and the list comes up empty — not a single one of the apps you have installed shows up.
+## Demo
 
-ZeroLaunch-rs's default matching algorithm is built for exactly this. It scores every result three ways: how many letters differ from what you typed, whether the letter combinations look alike, and whether the first and middle letters line up. Off by one or two letters, or two letters swapped, and the score drops a little, but doesn't fall to zero.
-
-`chorem` and `chrome` differ by a single adjacent letter swap, so in that case the top result is still Chrome. Here's what it looks like in practice (recording: first searching `ch` and `stea` normally, then scrambling `chrome` into `chormfe` and `vhcomre`):
+First type `ch` and `stea` normally, then deliberately mistype `chrome` as `chormfe` and `vhcomre` — Google Chrome is still ranked first:
 
 <p align="center">
-  <img src="./assets/readme/demo.webp" width="720" alt="ZeroLaunch-rs screen recording: first searching ch and stea normally, then scrambling chrome into chormfe and vhcomre; both times the top result is Google Chrome. (the recorded UI is in Simplified Chinese)">
+  <img src="./assets/readme/demo.webp" width="760" alt="ZeroLaunch-rs screen recording: first searching ch and stea normally, then mistyping chrome as chormfe and vhcomre; the top result is still Google Chrome. (the recorded UI is in Simplified Chinese)">
 </p>
 
-> No accuracy percentages: misspell one letter, press <kbd>Enter</kbd> once and see for yourself.
+---
 
-<a id="quickstart"></a>
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/section-start-dark.svg">
-    <img src="./assets/readme/section-start.svg" width="100%" alt="">
-  </picture>
-</p>
+<a id="why"></a>
 
-## Up in 60 seconds
+## Why it's different: the standard matching algorithm
 
-1. **Install**: grab the `.msi` whose filename contains `x64` from [Releases](https://github.com/ghost-him/ZeroLaunch-rs/releases) and double-click through it (only ARM laptops need the `arm64` one).
-2. **Or use the portable build**: download the `ZeroLaunch-portable-…` `.zip` whose filename contains `x64`, unzip it, and run the `exe` inside.
+Most launchers only do prefix matching or simple subsequence matching by default: mistype one letter or swap two keys, and the result disappears or drops to the bottom.
 
-Using it is three steps: press <kbd>Alt</kbd>+<kbd>Space</kbd> to bring it up → type a few letters → <kbd>Enter</kbd> to open. The first result is selected by default, so those three steps are all you need.
+ZeroLaunch-rs uses a self-developed **standard search engine** by default, scoring each result three ways:
 
-Your data lives in `C:\Users\<your-user-name>\.ZeroLaunch-rs\` (the portable build keeps everything next to the `exe`); nothing about your usage is uploaded, see [PRIVACY.md](./PRIVACY.md) for details; if you don't want it, delete that folder and uninstall.
+- **Shortest edit distance**: tolerates missing, extra, and swapped adjacent characters (e.g. `chorem` → `chrome`).
+- **Character bigram BM25**: weights letter combinations by rarity so common combinations don't drown out the rest (default term-frequency saturation `k1 = 1.2`, length normalization `b = 0.3`, tuned for short app names).
+- **KMP first-character and substring matching**: handles exact input and prefix matches.
 
-<details>
-<summary><strong>Full manual: every key</strong></summary>
+It also ships **Launchy-style** and **Skim-style** engines as alternatives, switchable in settings at any time.
 
-### Bring up and dismiss
+### How it differs from common launchers
 
-| Key | What it does |
-|---|---|
-| <kbd>Alt</kbd>+<kbd>Space</kbd> | Brings up the search window. This is the default; you can rebind it in settings, or switch it to "double-tap <kbd>Ctrl</kbd>". |
-| <kbd>Esc</kbd> | If the input box has content, clears it; when empty, dismisses the window. With "ESC hides first" enabled in settings, it always dismisses. |
-| In a panel<br><kbd>Esc</kbd> | First leaves the panel back to normal search; press again to dismiss. |
-
-### Search list
-
-| Key | What it does |
-|---|---|
-| <kbd>↓</kbd> / <kbd>↑</kbd> | Move the selection up and down. |
-| <kbd>Ctrl</kbd>+<kbd>J</kbd><br><kbd>Ctrl</kbd>+<kbd>K</kbd> | Also move up and down — the default "select next / select previous" keys, editable in settings; clear both and only the arrow keys remain. |
-| <kbd>Enter</kbd> | Runs the selected entry. |
-| <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Runs the Nth action of the selected entry (number row). |
-| An entry's own shortcut | Some entries declare their own shortcut, printed right on the action button: for path and program entries, "Run as administrator" is <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, and "Wake window" is <kbd>Shift</kbd>+<kbd>Enter</kbd>; press it to fire that action. |
-| <kbd>Tab</kbd><br><kbd>Shift</kbd>+<kbd>Tab</kbd> | Cycle forward / backward through the selected entry's actions. |
-| <kbd>Home</kbd> / <kbd>End</kbd> | Jump to the first / last entry. |
-| Space | Normally types a space; with "Space confirms" enabled in settings it acts like <kbd>Enter</kbd>. |
-| Mouse | Click an entry to run it directly; click an action button on an entry to run just that action. |
-
-### Entries that need arguments (a custom command, say)
-
-| Key | What it does |
-|---|---|
-| <kbd>Enter</kbd> | Confirms the arguments and runs. |
-| <kbd>Tab</kbd><br><kbd>Shift</kbd>+<kbd>Tab</kbd> | With more than one argument, move to the next / previous field. |
-| <kbd>Ctrl</kbd>+<kbd>J</kbd><br><kbd>Ctrl</kbd>+<kbd>K</kbd> | Move the selection up and down (here the arrow keys are left to the input box cursor). |
-| <kbd>Backspace</kbd> | While the arguments are still empty, leaves argument entry. |
-| <kbd>Esc</kbd> | Leaves argument entry. |
-
-### In plugin panels
-
-Panel keys are declared by the plugin itself; here are the built-in ones:
-
-| Panel | Keys |
-|---|---|
-| Translation | <kbd>Enter</kbd> copies the translation (triggers the translation or a retry when it isn't ready); <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies the existing translation directly; <kbd>Esc</kbd> leaves the panel. |
-| Calculator | <kbd>Enter</kbd> copies the result (recomputes when there is none); <kbd>Esc</kbd> leaves. |
-| Path<br>URL | <kbd>Enter</kbd> opens; other actions (like "Open containing folder") are clicked with the mouse; <kbd>Esc</kbd> leaves back to search. |
-
-Panel plugins use a "full takeover" model: which keys a panel needs is declared entirely by the plugin, the host only interprets the ones it declared and passes the rest through to it. So when a key does nothing in some panel, that usually means the plugin didn't declare it. That's a problem in the plugin itself, please report it to that plugin's author.
-
-### Plugin hotkeys
-
-A panel plugin can carry its own hotkey (for example <kbd>Ctrl</kbd>+<kbd>E</kbd>): pressed while the search window is already open, it takes you straight into that plugin's panel. It is not registered as a system-wide global hotkey, so you can't press it when the window is closed. When a hotkey collides with another plugin's, only the one with higher priority wins.
-
-</details>
-
-<a id="search-scope"></a>
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/section-sources-dark.svg">
-    <img src="./assets/readme/section-sources.svg" width="100%" alt="">
-  </picture>
-</p>
-
-## What you can search
-
-None of these need a plugin; just start typing:
-
-| What | Where it comes from | How to use it |
+| Dimension | ZeroLaunch-rs | Common launchers |
 | :--- | :--- | :--- |
-| Apps | Applications installed on the system, including Microsoft Store apps | Type the name; Chinese names work too: `微信`, `chrome` |
-| Programs in the Start menu and on the desktop | Scans `*.exe` / `*.lnk` / `*.url` in the common and per-user Start menus and desktops by default | Type the program name; add more folders under "Program path source" and tune scan depth, patterns and exclusions |
-| Browser bookmarks | Auto-detects the `Bookmarks` file of every profile of Chromium-based browsers (Chrome, Edge, Brave, …) | Type a bookmark title; you can also add bookmark files by hand and alias individual bookmarks |
-| Custom commands | Name, command and trigger words you add under "Custom command source"; a `{}` in the command asks for an argument before running | Type the trigger word to run it |
-| Custom web pages | Name, URL and trigger words you add under "Web page source" | Type the trigger word to open it |
-| Built-in commands | Shipped with the app | `设置` / `刷新` / `注册` / `游戏` / `退出` (or `settings` / `refresh` / `reshortcut` / `gamemode` / `exit`) |
-
-All of these live under **Settings → Search pipeline → Data sources**, where each kind can be toggled and configured on its own.
-
-A few other inputs need no setup — they're recognized by shape:
-
-- **Paths**: `D:\Downloads `, `"C:\Program Files\App\app.exe"`, a trailing space means "this is it".
-- **URLs**: `github.com `, same trailing space.
-- **Expressions**: `= 12*8` gives the answer.
-- **Command lines**: `> ping 1.1.1.1` runs it in a cmd window.
-- **Translation**: `fy 你好`, `tr 你好` or `翻译 你好` (set up a chat model first).
-
-<a id="capabilities"></a>
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/section-capabilities-dark.svg">
-    <img src="./assets/readme/section-capabilities.svg" width="100%" alt="">
-  </picture>
-</p>
-
-## Core capabilities
-
-After you bring it up, it's just an input box. What you type can be "the thing itself": an app name, a folder path, a URL, an expression; or "trigger word + content", like `fy 你好`. The former goes to search, the latter to plugins. "Trigger word + space + content" is how **inline plugins** (translation, calculator) work; a **panel plugin** (like Everything search) doesn't work that way — you pick it in the candidate list to enter the plugin first, then search inside the plugin's own UI (what the two kinds of plugin are is in the collapsed "Plugins" section below).
-
-- **Found means launchable**: results open with the system default program, same as a double-click; entries that need elevation also offer a "Run as administrator" action.
-- **Typos still find it**: get one or two letters wrong, or swap two letters, and the list won't be empty — the thing you're after is probably still at the front.
-- **Frequent entries move up**: frequently used and recently used entries drift toward the front; those records live in their own file, survive restarts, and never mix into your config file.
-- **Customize to your habits**: aliases, custom commands and URLs, shortcuts, UI language — all done in settings.
-- **Every setting has a control**: from the summon shortcut, theme colors, and fonts to each plugin's own parameters (which model translation uses, which language it defaults to), every setting you can see has a matching control: hotkeys record on press, colors have a picker, paths open a file picker, fonts are a dropdown, numbers have steppers. No config file to open, and if you break something you can restore defaults.
-- **Log export**: "Export logs" on Settings → About packs the current logs into a zip at a location you pick, ready to attach to an issue report.
-- **Settings Q&A**: "Ask AI" at the bottom of the sidebar opens a dedicated chat page. You can ask whether a feature exists, where to configure it, or what your current value is. Answers come in two parts: first whether it's supported and the click path to the setting, then the current value and what changing it to the suggested value would do. You can click through to the related settings. It only reads the built-in manual and your current configuration, never changes anything; point it at a chat model (local Ollama or any OpenAI-compatible endpoint) under "AI Assistant" first.
+| **Typo tolerance** | Three-way scoring by default (edit distance + BM25 + KMP); mistyped letters still rank near the top | Rely on prefix, substring, or subsequence matching; typos miss results |
+| **Chinese and abbreviations** | Auto-generates pinyin, initials, case abbreviations as keywords, compatible with typo tolerance | Manual setup or basic pinyin only |
+| **Habit ranking** | Considers launch count, recent use, and query history; **the worse the match, the steeper the habit bonus discount**, so frequent apps don't crowd out exact matches | Pins by frequency alone; unrelated frequent apps easily take the top spots |
+| **Search pipeline** | Data sources, content processing, search engines, score boosters, and executors can each be toggled or replaced | Fixed flow, hard to replace parts |
+| **Plugin isolation** | Third-party plugins run in separate child processes; a crash doesn't affect the main program | In-process plugins; one plugin crash can take down the whole app |
+| **Setup effort** | Every setting has a graphical UI, works out of the box; runs fully locally | Requires hand-written config files or plugin scripts |
 
 <details>
-<summary><strong>Plugins: the two forms and the built-in ones</strong></summary>
-
-Plugins come in two kinds by how they're woken. **Inline plugins** take over while you type, with results embedded in the search window; **panel plugins** don't take over input, but become a candidate of their own and, once selected, take over the whole page.
-
-Inline plugins play two ways. One is **providing a pipeline component**: a plugin can declare that it implements the search engine, candidate source, action execution, scoring rules, or keyword processing kind, standing on equal footing with the built-in components. Only one search engine takes effect (chosen by priority); the rest (sources, executors, boosters, keyword processing) all participate, and each can be toggled in settings. The other is **bringing its own interaction**: translation and calculator work this way. You type `fy 你好` or `= 12*8` and the results area switches to its panel, while the search bar stays. Path and URL are recognized by shape, no trigger word needed (see "What you can search" above).
-
-A panel plugin's trigger word only becomes a candidate keyword: type up to the trigger word itself (e.g. just `ev`; don't append a query after it, or the candidate disappears). The plugin shows up in the list; after Enter it fills the whole window, leaving no search bar, and you search inside the plugin's own UI from there. Such plugins can also declare a hotkey (active while the search window is open, e.g. <kbd>Ctrl</kbd>+<kbd>E</kbd> for the Everything plugin) to jump straight in.
-
-The built-in plugins work without installing anything extra, and you can turn off any you don't want individually in settings. Data-source ones (apps, programs, bookmarks, built-in commands, custom commands and URLs) are listed above under "What you can search"; here are only the ones that bring their own UI and take over the results area:
-
-- **Calculator**: `= 12*8` gives the result directly.
-- **Run in cmd**: `> ping 1.1.1.1` runs that command in a cmd window; the window stays open after the run by default (so you can read the output) and can be set to close automatically in settings.
-- **Translation**: starts with `fy`, `tr`, or `翻译` (a literal Simplified-Chinese keyword), can translate as you type or only on Enter; the first time you use it you need to set up a chat model in settings (a local Ollama or an OpenAI-compatible endpoint both work) — without one, no results.
-
-</details>
-
-<a id="how"></a>
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/section-how-dark.svg">
-    <img src="./assets/readme/section-how.svg" width="100%" alt="">
-  </picture>
-</p>
-
-## How it works
+<summary>View the search pipeline</summary>
 
 <p align="center">
   <picture>
@@ -220,51 +80,69 @@ The built-in plugins work without installing anything extra, and you can turn of
   </picture>
 </p>
 
-From pressing <kbd>Alt</kbd>+<kbd>Space</kbd> to opening the target, there's a pipeline in between: first your input is split into keyword groups, then candidates are collected from various sources, scored by the matching algorithm, combined with your usage habits, and finally handed to the executor to run. Every stage in that pipeline can be swapped wholesale: the search engine, the data sources, the boost rules, the way it executes.
-
-<details>
-<summary><strong>Default parameters (all adjustable in settings)</strong></summary>
-
-- The matching algorithm has three parts: shortest edit distance, BM25 rarity weighting over character bigrams, and KMP first-character and substring matching.
-- Standard model: BM25 `k1 = 1.2`, `b = 0.3` (app names are short with little length variance, hence lower than the classic `0.75`), and the score is then amplified by `3·log2(score+1)`.
-- Habit boosts: launch history `0.8`, recent habit `1.5`, short-term heat `0.5`, heat decay `5` launches; query affinity weight `3.0`, decay `500` launch events.
-- Three built-in search engines: standard (default), Launchy-style, skim-style.
-- The debug page in settings shows each query's timing and the per-component score breakdown.
-
 </details>
 
+---
+
+<a id="install"></a>
+
+## Install and use
+
+### 1. winget (recommended)
+
+```powershell
+winget install ghost-him.ZeroLaunch-rs
+```
+
+### 2. Manual download
+
+Go to [GitHub Releases](https://github.com/ghost-him/ZeroLaunch-rs/releases/latest) or [Gitee Releases](https://gitee.com/ghost-him/ZeroLaunch-rs/releases) (both provide `x64` and `arm64`):
+
+- **Installer**: download `zerolaunch-rs_*_x64_en-US.msi` (choose `arm64` on ARM devices).
+- **Portable**: download `ZeroLaunch-portable-*-x64.zip`, unzip and run directly.
+
+### 3. Basic usage
+
+Press <kbd>Alt</kbd>+<kbd>Space</kbd> to bring up the search box → type a keyword → press <kbd>Enter</kbd> to launch (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs as administrator, <kbd>Shift</kbd>+<kbd>Enter</kbd> wakes an already open window).
+
+Data is stored by default in `C:\Users\<user-name>\.ZeroLaunch-rs\` (the portable build keeps it next to the executable). No usage data is uploaded; see [PRIVACY.md](./PRIVACY.md) for details.
+
+---
+
+<a id="features"></a>
+
+## What it does
+
+| Category | Built-in capabilities |
+| :--- | :--- |
+| **Search scope** | Classic and Store apps, desktop/Start menu programs, Chromium-based browser bookmarks, custom commands and web pages, built-in commands (`设置` / `刷新` / `注册` / `游戏` / `退出` — or `settings` / `refresh` / `reshortcut` / `gamemode` / `exit`) |
+| **Direct input** | `= 12*8` calculator · `> ping 1.1.1.1` runs in cmd · `fy / tr / 翻译 你好` translation (requires a configured model) · a trailing space on a path/URL opens it directly |
+| **Ranking and stats** | Aliases, stable bias, block rules, search hit statistics (top-result hit rate, classic algorithm match rate, JSON export) |
+| **Customization and helpers** | Light/dark/follow system, color and font customization, record-and-edit all shortcuts, log export, settings page "Ask AI" (reads local docs and current config only) |
+
+---
+
 <a id="extend"></a>
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/section-extend-dark.svg">
-    <img src="./assets/readme/section-extend.svg" width="100%" alt="">
-  </picture>
-</p>
 
-## Extend
+## Extend and ecosystem
 
-- **Third-party plugins**: besides the built-ins you can install ones others wrote, or write your own. Each plugin runs in its own process, so a plugin crash doesn't take the main program with it; the two sides talk over a fixed protocol and refuse to load outright when the versions don't match.
-- **Plugin market**: browse community plugins in the app, click Install and confirm. The plugin is started during installation to check that it runs; only then does it count as installed.
-- **Rust SDK**: an official SDK is provided, see [`crates/plugin-sdk-rust`](./crates/plugin-sdk-rust/README.md). Implement `Plugin` (`init` / `query` / `execute_action`) and `Configurable`, run it with `run(MyPlugin)`, and call `HostProxy` when you need host capabilities; the full trait list and protocol documentation are in [`crates/plugin-api/README.md`](./crates/plugin-api/README.md).
-- **Local CLI**: for AI coding assistants or scripts. Download `zerolaunch-cli_<version>_<arch>.exe` from the [Releases](https://github.com/ghost-him/ZeroLaunch-rs/releases) assets and rename it to `zl.exe` (its own command name is `zl`). The subcommands are `ping`, `query`, `session`, `plugins`, and `config`; add `-j` for JSON output.
+- **Plugin market and third-party plugins**: browse and install community plugins under "Settings → Plugin market" (e.g. Everything file search, AI semantic search). Plugins run in separate child processes; installation checks the manifest and protocol major version (currently `2.0`).
+- **Rust SDK**: official [`crates/plugin-sdk-rust`](./crates/plugin-sdk-rust/README.md) and [`crates/plugin-api`](./crates/plugin-api/README.md) supporting custom data sources, search engines, scorers, and panel plugins.
+- **Local CLI (`zl`)**: download `zerolaunch-cli_*.exe` from Releases and rename it to `zl.exe`. Supports `query`, `session`, `plugins`, `config` (run with no arguments to check whether it is online); prefix `-j` for JSON output, convenient for scripts or AI tools.
 
-<a id="contribute"></a>
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/section-contribute-dark.svg">
-    <img src="./assets/readme/section-contribute.svg" width="100%" alt="">
-  </picture>
-</p>
+---
 
-## Contribute
+<a id="docs"></a>
 
-Run into a problem, find a bug, or just have something to say — [open an issue](https://github.com/ghost-him/ZeroLaunch-rs/issues), or come chat in [discussions](https://github.com/ghost-him/ZeroLaunch-rs/discussions).
+## Docs and community
 
-Want to change the code? Read [CONTRIBUTING.md](./CONTRIBUTING.md) first, it covers:
+Full documentation has moved to the **[Wiki manual](https://github.com/ghost-him/ZeroLaunch-rs/wiki)**:
 
-- How to run it locally: environment requirements, dependency installation, dev and debug commands;
-- Which checks to pass before committing: formatting, linting, tests;
-- Commit message and PR conventions (Conventional Commits).
+- [Search algorithm](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E6%90%9C%E7%B4%A2%E7%AE%97%E6%B3%95) · [Pinyin and fuzzy matching](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E6%8B%BC%E9%9F%B3%E4%B8%8E%E6%A8%A1%E7%B3%8A%E5%8C%B9%E9%85%8D) · [Result ranking](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E7%BB%93%E6%9E%9C%E6%8E%92%E5%BA%8F)
+- [Search window interaction](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E6%90%9C%E7%B4%A2%E7%AA%97%E5%8F%A3%E4%BA%A4%E4%BA%92) · [Custom shortcuts](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E5%BF%AB%E6%8D%B7%E9%94%AE%E8%87%AA%E5%AE%9A%E4%B9%89) · [Privacy and data control](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E9%9A%90%E7%A7%81%E4%B8%8E%E6%95%B0%E6%8D%AE%E6%8E%A7%E5%88%B6)
+- [Third-party plugin system](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E7%AC%AC%E4%B8%89%E6%96%B9%E6%8F%92%E4%BB%B6%E7%B3%BB%E7%BB%9F) · [Plugin development SDK](https://github.com/ghost-him/ZeroLaunch-rs/wiki/%E6%8F%92%E4%BB%B6%E5%BC%80%E5%8F%91SDK) · [CLI command-line query](https://github.com/ghost-him/ZeroLaunch-rs/wiki/CLI%E5%91%BD%E4%BB%A4%E8%A1%8C%E6%9F%A5%E8%AF%A2)
+
+Report issues and chat: [Issues](https://github.com/ghost-him/ZeroLaunch-rs/issues) · [Discussions](https://github.com/ghost-him/ZeroLaunch-rs/discussions) · Contribute: [CONTRIBUTING.md](./CONTRIBUTING.md)
 
 ## Star history
 
@@ -274,13 +152,11 @@ Want to change the code? Read [CONTRIBUTING.md](./CONTRIBUTING.md) first, it cov
 
 ## Sponsors
 
-Thanks to the following sponsors (´▽´ʃ♡ƪ)
-
 <table>
   <tr>
-    <td width="60" align="center" valign="middle">
+    <td width="56" align="center" valign="middle">
       <a href="https://signpath.io" target="_blank" rel="noopener noreferrer">
-        <img src="./assets/readme/signpath-icon.png" width="40" height="40" alt="SignPath Logo" style="border-radius: 6px;">
+        <img src="./assets/readme/signpath-icon.png" width="38" height="38" alt="SignPath Logo">
       </a>
     </td>
     <td align="left" valign="middle">
@@ -291,8 +167,4 @@ Thanks to the following sponsors (´▽´ʃ♡ƪ)
 
 ## License
 
-The main program is `GPL-3.0-only`, see [`LICENSE.txt`](./LICENSE.txt). The SDK used by plugins (`zerolaunch-plugin-api`, `zerolaunch-plugin-host`, `zerolaunch-plugin-sdk-rust`, etc.) is licensed separately under `Apache-2.0`, so third-party plugins you write aren't restricted by the main program's license.
-
-<p align="center">
-  <a href="./README.md">简体中文</a> · <a href="./README.zh-TW.md">繁體中文</a> · <strong>English</strong>
-</p>
+The main program is licensed under `GPL-3.0-only` (see [`LICENSE.txt`](./LICENSE.txt)). The plugin SDK (`zerolaunch-plugin-api`, `zerolaunch-plugin-host`, `zerolaunch-plugin-sdk-rust`, etc.) is licensed under `Apache-2.0`; third-party plugins are not restricted by the main program's license.

@@ -12,21 +12,23 @@ use zerolaunch_plugin_api::host::PluginHandle;
 // CandidateSummary — 返回给前端的搜索结果结构
 // ============================================================================
 
-/// 搜索候选项的摘要信息，包含 base64 图标数据 URL。
-#[derive(Debug, Clone, Serialize)]
-struct CandidateSummary {
-    /// 程序名称
-    #[serde(rename = "name")]
-    name: String,
-    /// 目标路径/URL
-    #[serde(rename = "target")]
-    target: String,
-    /// 目标类型（Path, App 等）
-    #[serde(rename = "targetType")]
-    target_type: String,
-    /// 执行目标的 JSON 序列化（ExecutionTarget），供快捷启动等配置直接快照目标
+/// 快捷键选择框只读取名称和目标快照，搜索表格另外读取详情。
+#[derive(Serialize)]
+struct CandidateSummary<'a> {
+    name: &'a str,
+    /// 执行目标的 JSON 序列化（ExecutionTarget），供快捷启动等配置直接快照目标。
     #[serde(rename = "targetJson")]
     target_json: String,
+    #[serde(flatten)]
+    details: Option<CandidateDetails<'a>>,
+}
+
+/// 保持搜索表格原有的扁平字段。紧凑模式不提取图标，也不序列化图标请求。
+#[derive(Serialize)]
+struct CandidateDetails<'a> {
+    target: &'a str,
+    #[serde(rename = "targetType")]
+    target_type: &'static str,
     /// 图标 base64 data URL（如 "data:image/webp;base64,..."，回退路径可能为 PNG）
     #[serde(rename = "icon")]
     icon: String,
@@ -43,7 +45,7 @@ struct CandidateSummary {
 
 /// 候选项注册表配置组件，提供 `search_candidates` ConfigAction。
 ///
-/// 唯一职责是供设置页面的 SearchTable 字段调用，返回已索引程序的搜索列表。
+/// 供设置页面的候选选择框和搜索表格查询已索引的程序。
 /// 不出现在设置页的 Tab 列表中（由 settingsSidebar.ts 排除）。
 pub struct CandidateRegistryConfig {
     /// 组件 ID、名称、类型等身份元数据。
@@ -124,8 +126,9 @@ impl Configurable for CandidateRegistryConfig {
                 let query = params.get("query").and_then(|v| v.as_str()).unwrap_or("");
                 let snapshot = self.session_dispatcher.candidate_snapshot();
                 let query_lower = query.to_lowercase();
+                let compact = params["compact"] == true;
 
-                let mut results: Vec<CandidateSummary> = Vec::new();
+                let mut results = Vec::new();
                 for c in snapshot
                     .get_candidates()
                     .iter()
@@ -139,16 +142,21 @@ impl Configurable for CandidateRegistryConfig {
                     })
                     .take(50)
                 {
-                    let icon_data = self.plugin_handle.get_icon_or_default(c.icon.clone()).await;
-
-                    let icon_url = to_data_url(&icon_data);
+                    let details = if compact {
+                        None
+                    } else {
+                        let data = self.plugin_handle.get_icon_or_default(c.icon.clone()).await;
+                        Some(CandidateDetails {
+                            target: c.target.payload(),
+                            target_type: c.target.target_type().as_str(),
+                            icon: to_data_url(&data),
+                            icon_request_json: serde_json::to_string(&c.icon).unwrap_or_default(),
+                        })
+                    };
                     results.push(CandidateSummary {
-                        name: c.name.clone(),
-                        target: c.target.payload().to_string(),
-                        target_type: c.target.target_type().as_str().to_string(),
+                        name: &c.name,
                         target_json: serde_json::to_string(&c.target).unwrap_or_default(),
-                        icon: icon_url,
-                        icon_request_json: serde_json::to_string(&c.icon).unwrap_or_default(),
+                        details,
                     });
                 }
                 serde_json::to_value(results).map_err(|e| e.to_string())

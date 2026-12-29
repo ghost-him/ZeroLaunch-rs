@@ -27,7 +27,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { NAlert, NButton, NSelect } from 'naive-ui'
 import type { SelectOption } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
@@ -123,7 +123,11 @@ async function loadOptions(keyword: string): Promise<void> {
   loading.value = true
   loadFailed.value = false
   try {
-    const result = await configStore.executeAction(source.component, source.action, { query: keyword })
+    // 内置候选框只显示名称并保存目标 JSON，不需要加载图标。第三方 action 保留原参数。
+    const params = source.component === 'candidate-registry' && source.action === 'search_candidates'
+      ? { query: keyword, compact: true }
+      : { query: keyword }
+    const result = await configStore.executeAction(source.component, source.action, params)
     if (id !== requestId) return
     results.value = parseCandidateSearchResults(result)
   } catch (error) {
@@ -138,7 +142,11 @@ async function loadOptions(keyword: string): Promise<void> {
 
 /** 输入防抖后发起搜索。 */
 function onSearch(keyword: string): void {
+  // 输入变化时立即作废旧请求，覆盖防抖等待期间的迟到响应。
+  requestId++
   query.value = keyword
+  loadFailed.value = false
+  loading.value = true
   if (debounceTimer) clearTimeout(debounceTimer)
   debounceTimer = setTimeout(() => {
     debounceTimer = null
@@ -146,18 +154,15 @@ function onSearch(keyword: string): void {
   }, 200)
 }
 
-/** 获得焦点且尚无结果时加载默认列表。 */
+/** 已选项由配置直接回显，只为获得焦点的候选框加载选项。 */
 function onFocus(): void {
-  if (results.value.length === 0) {
+  if (!loading.value && results.value.length === 0) {
     void loadOptions(query.value)
   }
 }
 
-onMounted(() => {
-  void loadOptions('')
-})
-
 onBeforeUnmount(() => {
+  requestId++
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null

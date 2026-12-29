@@ -1326,6 +1326,39 @@ fn seed_candidate(dispatcher: &SessionDispatcher, target: ExecutionTarget) -> Ca
     candidate_id
 }
 
+/// 快捷键只需要名称与目标快照。表格调用仍保留图标、目标类型及图标请求。
+#[tokio::test]
+async fn candidate_registry_compact_results_match_full_selection() {
+    use crate::builtin_plugin::config::candidate_registry_config::CandidateRegistryConfig;
+
+    let dispatcher = Arc::new(SessionDispatcher::new(Arc::new(PluginRegistry::new())));
+    seed_app_candidate(&dispatcher);
+    let registry = CandidateRegistryConfig::new(dispatcher, test_host_api());
+    let full = registry
+        .execute_config_action(
+            "search_candidates",
+            &serde_json::json!({"query": "TEST.APP"}),
+        )
+        .await
+        .unwrap();
+    let compact = registry
+        .execute_config_action(
+            "search_candidates",
+            &serde_json::json!({"query": "测试", "compact": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(full[0]["target"], "test.app");
+    assert!(full[0]["icon"].is_string());
+    assert!(full[0]["iconRequestJson"].is_string());
+    assert_eq!(
+        compact,
+        serde_json::json!([{
+            "name": "测试应用", "targetJson": full[0]["targetJson"]
+        }])
+    );
+}
+
 /// 成功执行候选项后写入准确率统计：总次数、首位命中、子串关系与排行均正确落盘。
 #[tokio::test]
 async fn executed_candidate_records_accuracy() {

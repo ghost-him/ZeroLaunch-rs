@@ -36,6 +36,49 @@ fn folder_exclude_target(target: &ExecutionTarget) -> Option<String> {
 impl SessionDispatcher {
     // ==================== 候选缓存 ====================
 
+    /// 注册候选快照发布通知。无界面的调度器无需注册。
+    pub(crate) fn set_candidates_ready_emitter(&self, emitter: CandidatesReadyEmitter) {
+        *self.candidates_ready_emitter.write() = Some(emitter);
+    }
+
+    /// 发布整批候选。世代分配与快照替换共用写锁，旧数据在锁外释放。
+    pub fn set_cached_candidates(&self, mut candidates: CachedCandidateData) {
+        let (generation, previous) = {
+            let mut current = self.cached_candidates.write();
+            candidates.advance_generation_from(&current);
+            (
+                candidates.generation(),
+                std::mem::replace(&mut *current, Arc::new(candidates)),
+            )
+        };
+        drop(previous);
+        let emitter = self.candidates_ready_emitter.read().clone();
+        if let Some(emit) = emitter {
+            emit(generation);
+        }
+    }
+
+    /// 一次获取候选及其世代，后续读取无需持锁或复制整张表。
+    pub(crate) fn candidate_snapshot(&self) -> Arc<CachedCandidateData> {
+        self.cached_candidates.read().clone()
+    }
+
+    /// 返回与请求匹配的快照。兼容不带世代的旧请求（0）。
+    pub(super) fn checked_candidates(
+        &self,
+        generation: u64,
+    ) -> Result<Arc<CachedCandidateData>, String> {
+        let cached = self.candidate_snapshot();
+        if generation != 0 && generation != cached.generation() {
+            return Err(format!(
+                "候选缓存已刷新（世代 {} != {}），请重试",
+                cached.generation(),
+                generation
+            ));
+        }
+        Ok(cached)
+    }
+
     /// 获取缓存的候选项数量。
     pub fn get_cached_candidates_count(&self) -> usize {
         self.cached_candidates.read().get_candidates().len()
@@ -43,7 +86,7 @@ impl SessionDispatcher {
 
     /// 获取所有缓存的候选项克隆。
     pub fn get_cached_candidates(&self) -> Vec<SearchCandidate> {
-        self.cached_candidates.read().get_candidates().to_vec()
+        self.candidate_snapshot().get_candidates().to_vec()
     }
 
     /// 根据 ID 获取单个缓存的候选项。
@@ -58,8 +101,8 @@ impl SessionDispatcher {
 
     /// 获取候选项的快照（计数 + 数据），单次锁获取保证一致性。
     pub fn get_candidates_snapshot(&self) -> (usize, Vec<SearchCandidate>) {
-        let guard = self.cached_candidates.read();
-        let candidates = guard.get_candidates();
+        let cached = self.candidate_snapshot();
+        let candidates = cached.get_candidates();
         (candidates.len(), candidates.to_vec())
     }
 
@@ -121,15 +164,10 @@ impl SessionDispatcher {
     /// 采集一次候选项并写入缓存：候选管道 → 并入插件候选 → 结果排除 → 世代递增。
     /// 仅在 `refresh_candidates` 经刷新闸门放行后执行。
     pub(super) async fn collect_into_cache(&self) {
-        let pipeline = self.candidate_pipeline.read().await;
-        let candidates = pipeline.collect().await;
+        let candidates = self.candidate_pipeline.read().await.collect().await;
         let candidates = self.merge_plugin_candidates(candidates);
         // 结果排除：采集末端的统一过滤，覆盖全部数据源与插件候选
-        let mut candidates = self.apply_exclusion(candidates);
-        // 全量重建后递增缓存世代：旧确认载荷（携带旧世代）在 route_confirm
-        // 被拒绝，防止刷新后 id 漂移导致确认到错误候选。
-        candidates.bump_generation();
-        *self.cached_candidates.write() = Arc::new(candidates);
+        self.set_cached_candidates(self.apply_exclusion(candidates));
         *self.last_refresh.lock() = Some(Instant::now());
     }
 
@@ -262,15 +300,9 @@ impl SessionDispatcher {
         candidate_id: CandidateId,
         candidate_generation: u64,
     ) -> Result<(ExecutionTarget, String), SessionDispatcherError> {
-        // 世代校验：缓存刷新后 id 重排，旧载荷可能指向别的候选项（与 execute_candidate 同口径）。
-        let cached = self.cached_candidates.read();
-        if candidate_generation != 0 && cached.generation() != candidate_generation {
-            return Err(SessionDispatcherError::InvalidState(format!(
-                "候选缓存已刷新（世代 {} != {}），请重试",
-                cached.generation(),
-                candidate_generation
-            )));
-        }
+        let cached = self
+            .checked_candidates(candidate_generation)
+            .map_err(SessionDispatcherError::InvalidState)?;
         let candidate = cached
             .get_candidate(candidate_id)
             .ok_or(SessionDispatcherError::CandidateNotFound(candidate_id))?;
@@ -294,29 +326,33 @@ impl SessionDispatcher {
 
     // ==================== 调试入口 ====================
 
-    /// 调试用：对缓存候选项运行搜索并返回评分结果（已排序 top_k）。
-    /// 参数：query - 原始查询文本（内部转为小写并折叠连续空格后匹配）。
-    /// 返回：评分排序后的候选项列表；搜索管道未初始化时为空。
+    /// 调试用：按 top_k 截断搜索结果。
     pub async fn debug_search(&self, query: &str) -> Vec<ScoredCandidate> {
-        // 快照后释放锁再执行（远端组件经 RPC 可能耗时，不跨 await 持锁）
-        let cached = self.cached_candidates.read().clone();
-        let Some(pipeline) = self.search_pipeline.read().clone() else {
-            return Vec::new();
-        };
-        let normalized = collapse_repeated_spaces(&query.to_lowercase());
-        pipeline.search(&cached, &normalized).await
+        self.debug_search_snapshot(query, false).await.1
     }
 
-    /// 调试用：对缓存候选项运行全量搜索（不截断 top_k），供分数分解观察。
-    /// 参数：query - 原始查询文本（内部转为小写并折叠连续空格后匹配）。
-    /// 返回：完整评分排序后的候选项列表；搜索管道未初始化时为空。
+    /// 调试用：保留全量结果，供分数分解观察。
     pub async fn debug_search_all(&self, query: &str) -> Vec<ScoredCandidate> {
-        let cached = self.cached_candidates.read().clone();
+        self.debug_search_snapshot(query, true).await.1
+    }
+
+    /// 同时返回评分所用的候选快照，避免调试页用刷新后的 ID 查询旧结果。
+    pub(crate) async fn debug_search_snapshot(
+        &self,
+        query: &str,
+        all: bool,
+    ) -> (Arc<CachedCandidateData>, Vec<ScoredCandidate>) {
+        let cached = self.candidate_snapshot();
         let Some(pipeline) = self.search_pipeline.read().clone() else {
-            return Vec::new();
+            return (cached, Vec::new());
         };
         let normalized = collapse_repeated_spaces(&query.to_lowercase());
-        pipeline.search_all(&cached, &normalized).await
+        let scored = if all {
+            pipeline.search_all(&cached, &normalized).await
+        } else {
+            pipeline.search(&cached, &normalized).await
+        };
+        (cached, scored)
     }
 
     /// 调试用：对给定名称生成关键字列表（采集管道 DataSource 能力）。

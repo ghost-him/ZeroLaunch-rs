@@ -120,68 +120,49 @@ impl SessionDispatcher {
                         "默认搜索不接受插件面板动作".to_string(),
                     ));
                 };
+                // 校验、参数判断和执行使用同一份快照，刷新不能改变已选 ID 的含义。
+                let cached = self
+                    .checked_candidates(candidate_generation)
+                    .map_err(SessionDispatcherError::ExecutionError)?;
                 let state = self.search_state.read().clone();
-                match state {
+                let candidate_id = match state {
                     SearchSubState::InlineParam { candidate_id }
-                    | SearchSubState::ParamPanel { candidate_id } => {
-                        match self
-                            .execute_candidate(
-                                candidate_id,
-                                candidate_generation,
-                                &action_id,
-                                &query_text,
-                                &user_args,
-                                first_candidate_id,
-                            )
-                            .await
-                        {
-                            Ok(()) => Ok(RoutedConfirm {
-                                outcome: ConfirmOutcome::Executed,
-                                generation: session.generation,
-                            }),
-                            Err(e) => Err(SessionDispatcherError::ExecutionError(e.0)),
-                        }
-                    }
+                    | SearchSubState::ParamPanel { candidate_id } => candidate_id,
                     SearchSubState::Search => {
-                        // 参数缺失的裁决留在后端：候选项需要参数但用户未提供 → 引导进入参数面板。
-                        let user_arg_count = {
-                            let cc = self.cached_candidates.read();
-                            cc.get_candidate(candidate_id)
-                                .map(|c| TemplateParser::count_user_args(c.target.payload()))
-                                .unwrap_or(0)
-                        };
+                        let user_arg_count = cached
+                            .get_candidate(candidate_id)
+                            .map(|c| TemplateParser::count_user_args(c.target.payload()))
+                            .unwrap_or(0);
                         if user_arg_count > 0 && user_args.is_empty() {
-                            // 参数面板是默认搜索的子形态：子状态自持写入，投影形态自声明。
                             *self.search_state.write() =
                                 SearchSubState::ParamPanel { candidate_id };
                             self.enter_host_session(HostView::ParamPanel);
                             return Ok(RoutedConfirm {
                                 outcome: ConfirmOutcome::EnterParamPanel {
                                     candidate_id,
+                                    candidate_generation: cached.generation(),
                                     user_arg_count,
                                 },
                                 generation: self.current_generation(),
                             });
                         }
-                        match self
-                            .execute_candidate(
-                                candidate_id,
-                                candidate_generation,
-                                &action_id,
-                                &query_text,
-                                &user_args,
-                                first_candidate_id,
-                            )
-                            .await
-                        {
-                            Ok(()) => Ok(RoutedConfirm {
-                                outcome: ConfirmOutcome::Executed,
-                                generation: session.generation,
-                            }),
-                            Err(e) => Err(SessionDispatcherError::ExecutionError(e.0)),
-                        }
+                        candidate_id
                     }
-                }
+                };
+                self.execute_candidate(
+                    candidate_id,
+                    cached,
+                    &action_id,
+                    &query_text,
+                    &user_args,
+                    first_candidate_id,
+                )
+                .await
+                .map_err(|e| SessionDispatcherError::ExecutionError(e.0))?;
+                Ok(RoutedConfirm {
+                    outcome: ConfirmOutcome::Executed,
+                    generation: session.generation,
+                })
             }
         }
     }
@@ -241,7 +222,7 @@ impl SessionDispatcher {
     }
 
     /// 执行候选项：构造执行上下文 → 记录搜索行为 → 解析执行器 → 执行（含失败回退）。
-    /// 参数：candidate_id - 候选项 ID；candidate_generation - 候选缓存世代；
+    /// 参数：candidate_id - 候选项 ID；candidate_snapshot - 已校验世代的候选快照；
     ///       action_id - 动作 ID；query_text - 发起确认时的查询文本；
     ///       user_args - 用户参数（行内参数/参数面板场景）；
     ///       first_candidate_id - 排序列表首位候选项 ID（None 表示不计入准确率统计）。
@@ -249,45 +230,27 @@ impl SessionDispatcher {
     pub(super) async fn execute_candidate(
         &self,
         candidate_id: CandidateId,
-        candidate_generation: u64,
+        candidate_snapshot: Arc<CachedCandidateData>,
         action_id: &str,
         query_text: &str,
         user_args: &[String],
         first_candidate_id: Option<CandidateId>,
     ) -> Result<(), ConfirmError> {
-        // 候选世代校验：缓存刷新（60s 定时/安装监控/配置变更）后 id 重排，
-        // 旧世代确认载荷可能指向错误候选，直接拒绝。
-        {
-            let cached = self.cached_candidates.read();
-            if candidate_generation != 0 && cached.generation() != candidate_generation {
-                return Err(ConfirmError(format!(
-                    "候选缓存已刷新（世代 {} != {}），请重试",
-                    cached.generation(),
-                    candidate_generation
-                )));
-            }
-        }
         // 执行耗时从确认入口开始计：用户感知的是「按回车到动作发生」的整体延迟。
         let started = Instant::now();
         let normalized_query = normalize_search_text(query_text);
-        // 候选快照后释放锁（record 对远端增强器经 RPC，不跨 await 持锁）
-        let (exec_ctx, candidate_snapshot, accuracy_keyword_match) = {
-            let cached = self.cached_candidates.read();
-            let candidate = cached
-                .get_candidate(candidate_id)
-                .ok_or_else(|| ConfirmError(format!("候选项未找到: id={}", candidate_id)))?;
-            let snapshot = self.parameter_snapshot.lock().clone();
-            let exec_ctx = ExecutionContext {
-                target: candidate.target.clone(),
-                display_name: candidate.name.clone(),
-                user_args: user_args.to_vec(),
-                parameter_snapshot: snapshot,
-                locale: self.current_locale(),
-            };
-            let accuracy_keyword_match =
-                QueryKeywordMatch::classify(&normalized_query, &candidate.keywords);
-            (exec_ctx, cached.clone(), accuracy_keyword_match)
+        let candidate = candidate_snapshot
+            .get_candidate(candidate_id)
+            .ok_or_else(|| ConfirmError(format!("候选项未找到: id={}", candidate_id)))?;
+        let exec_ctx = ExecutionContext {
+            target: candidate.target.clone(),
+            display_name: candidate.name.clone(),
+            user_args: user_args.to_vec(),
+            parameter_snapshot: self.parameter_snapshot.lock().clone(),
+            locale: self.current_locale(),
         };
+        let accuracy_keyword_match =
+            QueryKeywordMatch::classify(&normalized_query, &candidate.keywords);
         // 准确率上下文：None 表示不计入；Some(None) 表示首位命中；
         // Some(Some(name)) 表示非首位启动，并记录列表首位候选项显示名。
         let accuracy_first_candidate = match first_candidate_id {
@@ -341,17 +304,17 @@ impl SessionDispatcher {
                 // 锁在块内读取并立即释放，落盘不跨 await。
                 let stats = self.search_accuracy.read().clone();
                 if let Some(stats) = stats {
-                    let snapshot = stats.record(
+                    stats.record(
                         query_text,
                         &exec_ctx.display_name,
                         exec_ctx.target.payload(),
                         first_candidate.as_deref(),
                         accuracy_keyword_match,
                     );
-                    // 记录后广播最新快照：设置窗口的统计页据此实时刷新。
+                    // 在释放统计锁后通知设置窗口，允许订阅方立即读取最新快照。
                     let emitter = self.search_accuracy_emitter.read().clone();
                     if let Some(emitter) = emitter {
-                        emitter(snapshot);
+                        emitter();
                     }
                 }
             }

@@ -206,6 +206,7 @@ impl SessionDispatcher {
             Ok(response) => {
                 if self.is_query_stale(Some(gate)) {
                     return Ok(Some(self.routed_from(EvaluatedQuery {
+                        candidate_generation: None,
                         response: QueryResponse::Empty,
                         owner: Some(located.plugin_id),
                         current: false,
@@ -213,6 +214,7 @@ impl SessionDispatcher {
                     })));
                 }
                 let evaluated = EvaluatedQuery {
+                    candidate_generation: None,
                     response,
                     owner: Some(located.plugin_id),
                     current: true,
@@ -315,6 +317,7 @@ impl SessionDispatcher {
                     // （判定单调，过期后不会再变回最新），直接丢弃本次结果返回空响应。
                     if self.is_query_stale(gate) {
                         return Ok(EvaluatedQuery {
+                            candidate_generation: None,
                             response: QueryResponse::Empty,
                             owner: Some(plugin_id),
                             current: false,
@@ -327,6 +330,7 @@ impl SessionDispatcher {
                         "路由命中插件"
                     );
                     Ok(EvaluatedQuery {
+                        candidate_generation: None,
                         response,
                         owner: Some(plugin_id),
                         current: true,
@@ -347,11 +351,12 @@ impl SessionDispatcher {
         } else {
             // 默认搜索：搜索管道 + 行内参数检测 + ListItem 映射。
             // 快照后释放锁再执行（远端引擎/增强器经 RPC 可能耗时，不跨 await 持锁）
-            let cached = self.cached_candidates.read().clone();
+            let cached = self.candidate_snapshot();
             let Some(pipeline) = self.search_pipeline.read().clone() else {
                 warn!("SearchPipeline 未初始化，返回空结果");
                 // 求值未就绪不构成有效交互：不产生会话投影（与既有行为一致）。
                 return Ok(EvaluatedQuery {
+                    candidate_generation: None,
                     response: QueryResponse::Empty,
                     owner: None,
                     current: false,
@@ -377,6 +382,7 @@ impl SessionDispatcher {
             // 场景），同时避免过期结果被入口写入投影。
             if self.is_query_stale(gate) {
                 return Ok(EvaluatedQuery {
+                    candidate_generation: None,
                     response: QueryResponse::Empty,
                     owner: None,
                     current: false,
@@ -404,6 +410,7 @@ impl SessionDispatcher {
                             .any(|kw| kw.to_lowercase() == trimmed)
                     {
                         return Ok(EvaluatedQuery {
+                            candidate_generation: Some(cached.generation()),
                             response: QueryResponse::InlineParam {
                                 candidate_id: sc.id,
                                 trigger_keyword: trimmed.to_string(),
@@ -470,6 +477,7 @@ impl SessionDispatcher {
                 .collect();
 
             Ok(EvaluatedQuery {
+                candidate_generation: Some(cached.generation()),
                 response: QueryResponse::List { results },
                 owner: None,
                 current: true,
@@ -488,6 +496,9 @@ impl SessionDispatcher {
         }
         RoutedQuery {
             response: evaluated.response,
+            candidate_generation: evaluated
+                .candidate_generation
+                .unwrap_or_else(|| self.get_candidates_generation()),
             generation: self.current_generation(),
         }
     }
@@ -531,6 +542,7 @@ impl SessionDispatcher {
                 self.reset_session(true);
                 return Ok(RoutedQuery {
                     response: QueryResponse::Empty,
+                    candidate_generation: self.get_candidates_generation(),
                     generation: self.current_generation(),
                 });
             }

@@ -49,6 +49,9 @@ use crate::core::search_accuracy::{SearchAccuracyEmitter, SearchAccuracyStats};
 use crate::sdk::HostApi;
 use crate::utils::coalescing_refresh::CoalescingRefresh;
 
+/// 候选快照发布通知，参数是新缓存的世代。
+type CandidatesReadyEmitter = Arc<dyn Fn(u64) + Send + Sync>;
+
 /// 调度器内部错误类型。
 /// 仅在 plugin_framework 层内部使用，不暴露到 IPC 边界；
 /// 在 commands/ 层通过 From 转换为 BridgeError。
@@ -106,6 +109,8 @@ impl std::error::Error for SessionDispatcherError {}
 pub struct RoutedQuery {
     /// 展示响应。
     pub response: QueryResponse,
+    /// 生成候选 ID 的缓存世代，随列表或行内参数一起返回。
+    pub candidate_generation: u64,
     /// 路由完成后的会话代际。
     pub generation: u64,
 }
@@ -115,6 +120,8 @@ pub struct RoutedQuery {
 struct EvaluatedQuery {
     /// 展示响应（`current == false` 时恒为空响应）。
     response: QueryResponse,
+    /// 仅默认搜索使用候选缓存，其他响应不携带宿主候选 ID。
+    candidate_generation: Option<u64>,
     /// 实际处理本次查询的会话归属（None = 宿主默认搜索）。
     owner: Option<String>,
     /// 本次求值是否为「最新且有效」的结果。false 的两个来源语义一致（均不写会话投影）：
@@ -138,6 +145,8 @@ pub enum ConfirmOutcome {
     EnterParamPanel {
         /// 目标候选项 ID（参数面板收集完成后确认时使用）。
         candidate_id: CandidateId,
+        /// 解析目标和模板时使用的候选缓存世代。
+        candidate_generation: u64,
         /// 模板参数个数（与后端 TemplateParser 计算同源）。
         user_arg_count: usize,
     },
@@ -295,6 +304,8 @@ pub struct SessionDispatcher {
     last_refresh: Mutex<Option<Instant>>,
     /// 候选项采集闸门：并发刷新请求合并为一轮，采集期间到达的请求结束后补一轮。
     refresh_gate: CoalescingRefresh,
+    /// 预热、定时、手动和配置触发的刷新共用同一通知。
+    candidates_ready_emitter: RwLock<Option<CandidatesReadyEmitter>>,
 
     /// 会话状态推送回调（bootstrap 注入；CLI 无窗口场景不注入）。
     session_emitter: RwLock<Option<SessionStateEmitter>>,
@@ -334,6 +345,7 @@ impl SessionDispatcher {
             last_refresh: Mutex::new(None),
             refresh_gate: CoalescingRefresh::new(),
             session_emitter: RwLock::new(None),
+            candidates_ready_emitter: RwLock::new(None),
             query_revision: Arc::new(AtomicU64::new(0)),
             search_accuracy: RwLock::new(None),
             search_accuracy_emitter: RwLock::new(None),
@@ -454,11 +466,6 @@ impl SessionDispatcher {
     pub fn set_search_pipeline(&self, pipeline: SearchPipeline) {
         *self.last_top_k.write() = pipeline.top_k();
         *self.search_pipeline.write() = Some(pipeline);
-    }
-
-    /// 设置缓存的候选项。
-    pub fn set_cached_candidates(&self, candidates: CachedCandidateData) {
-        *self.cached_candidates.write() = Arc::new(candidates);
     }
 
     /// 设置配置管理器。

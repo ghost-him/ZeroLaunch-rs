@@ -1,6 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview'
-import type { ConfigChangedPayload, SessionStateEvent, PluginEventPayload, IconUpdatedPayload, SearchAccuracySnapshot } from './contract'
+import type { ConfigChangedPayload, SessionStateEvent, PluginEventPayload, IconUpdatedPayload } from './contract'
 
 /**
  * 监听当前 webview 的原生文件拖放事件（enter / over / drop / leave）。
@@ -60,12 +60,11 @@ export function onIconUpdated(
 }
 
 /**
- * 启动候选项预热完成事件。
- * 采集已移出启动串行链：预热期间查询可能命中空缓存，前端收到本事件后重放当前输入。
+ * 预热或刷新完成后推送已发布的候选世代，供仍在展示旧列表的窗口重查。
  */
-export function onCandidatesReady(callback: () => void): Promise<UnlistenFn> {
-  return listen('candidates-ready', () => {
-    callback()
+export function onCandidatesReady(callback: (generation: number) => void): Promise<UnlistenFn> {
+  return listen<number>('candidates-ready', (event) => {
+    callback(event.payload)
   })
 }
 
@@ -83,14 +82,7 @@ export function onShowWindow(callback: () => void): Promise<UnlistenFn> {
   })
 }
 
-/**
- * 搜索准确率更新事件。
- * 每次候选项成功启动并记录统计后广播最新快照，设置窗口的统计页据此实时刷新。
- */
-export function onSearchAccuracyUpdated(
-  callback: (payload: SearchAccuracySnapshot) => void,
-): Promise<UnlistenFn> {
-  return listen<SearchAccuracySnapshot>('search-accuracy-updated', (event) => {
-    callback(event.payload)
-  })
+/** 统计变更只发送通知，统计页挂载时才按需读取快照。 */
+export function onSearchAccuracyUpdated(callback: () => void): Promise<UnlistenFn> {
+  return listen('search-accuracy-updated', callback)
 }

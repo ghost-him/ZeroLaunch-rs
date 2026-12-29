@@ -5,8 +5,8 @@ import {
   bridgeRefreshCandidates, bridgeExcludeOptions, bridgeExcludeCandidate,
   bridgeHideWindow, configGetSettings, configApplySettings, getUpdateNotes, type UpdateNotes,
 } from '../bridge/commands'
-import type { ListItem, ResultAction, BridgeQueryResponse, ConfirmResponse, PanelInteraction, SessionStateEvent, ExcludeOptions, ExclusionKind } from '../bridge/contract'
-import { onIconUpdated, onSessionState } from '../bridge/events'
+import type { IconUpdatedPayload, ListItem, ResultAction, BridgeQueryResponse, ConfirmResponse, PanelInteraction, SessionStateEvent, ExcludeOptions, ExclusionKind } from '../bridge/contract'
+import { onCandidatesReady, onIconUpdated, onSessionState } from '../bridge/events'
 import { i18n } from '../i18n'
 
 /**
@@ -25,6 +25,7 @@ export type SessionMode =
 
 export interface InlineParamState {
   candidateId: number
+  candidateGeneration: number
   triggerKeyword: string
   paramInput: string
   userArgCount: number
@@ -38,6 +39,7 @@ export interface ParamField {
 
 export interface ParamPanelState {
   candidateId: number
+  candidateGeneration: number
   candidateItem: ListItem
   fields: ParamField[]
   focusedFieldIndex: number
@@ -99,6 +101,8 @@ export const useSearchStore = defineStore('search', () => {
   const currentGeneration = ref(0)
   /** 候选缓存世代：查询响应下发，确认时回传后端校验（防止缓存刷新后 id 漂移）。 */
   const currentCandidateGeneration = ref(0)
+  /** 后台可能在 IPC 返回前就发布新候选，已显示结果的世代不能随通知提前改变。 */
+  const publishedGeneration = ref(0)
   /** 空结果是否因启动预热未完成：后端缓存世代为 0 表示首轮候选项采集尚未完成，
    *  此时空搜索的真实语义是「正在初始化」，而非「无结果」。由 bridge_query 响应下发。 */
   const initializing = ref(false)
@@ -119,12 +123,18 @@ export const useSearchStore = defineStore('search', () => {
 
   // 参数面板模式
   const paramPanelState = ref<ParamPanelState | null>(null)
+  const parameterExpired = computed(() => {
+    const target = inlineParamState.value ?? paramPanelState.value
+    return !!target && target.candidateGeneration < publishedGeneration.value
+  })
 
   /** 隐藏方式选择面板（右键「不再显示」）：非空即面板打开并独占键盘。 */
   const excludeChooser = ref<ExcludeChooserState | null>(null)
 
   /** 递增序号，丢弃过期的 bridge_query 响应，避免慢请求盖写新输入。 */
   let querySeq = 0
+  // 后台图标可能早于查询响应到达，只为当前在途请求暂存。
+  let pendingQuery: { icons: IconUpdatedPayload[] } | null = null
 
   /** 确认查询在途标志：在途时忽略重复 Enter（不发查询=不加序号）。 */
   const confirmInFlight = ref(false)
@@ -143,7 +153,7 @@ export const useSearchStore = defineStore('search', () => {
   )
 
   const selectedItem = computed(() => {
-    if (results.value.length === 0) return null
+    if (selectedIndex.value < 0 || results.value.length === 0) return null
     const idx = Math.min(selectedIndex.value, results.value.length - 1)
     return results.value[idx]
   })
@@ -221,6 +231,8 @@ export const useSearchStore = defineStore('search', () => {
   /// 会话「清空输入」与「本地复位」共用；不处理 query 文本与防抖/序号（调用方负责）。
   function clearSessionState() {
     results.value = []
+    pendingQuery = null
+    excludeChooser.value = null
     sessionMode.value = 'none'
     initializing.value = false
     panelType.value = null
@@ -419,10 +431,28 @@ export const useSearchStore = defineStore('search', () => {
     doQueryImpl(raw, seq, confirm)
   }
 
-  async function doQueryImpl(raw: string, seq: number, confirm: boolean) {
+  /** 仅在后台重查时恢复原目标和动作。目标消失就取消选中，避免回车误执行新首项。 */
+  function applyResults(items: ListItem[], refresh: boolean) {
+    const previous = refresh ? selectedItem.value : null
+    const action = previous?.actions[selectedActionIndex.value]?.id
+    let index = refresh && selectedIndex.value < 0 ? -1 : 0
+    if (previous) {
+      index = items.findIndex(item => item.targetType === previous.targetType
+        && item.title === previous.title && item.subtitle === previous.subtitle)
+    }
+    const nextAction = action && index >= 0 ? items[index].actions.findIndex(a => a.id === action) : 0
+    results.value = items
+    selectedIndex.value = nextAction < 0 ? -1 : index
+    selectedActionIndex.value = Math.max(nextAction, 0)
+  }
+
+  async function doQueryImpl(raw: string, seq: number, confirm: boolean, refresh = false): Promise<void> {
     // 面板查询在途（通用状态）：查询仍属于当前插件面板时置位，响应到达后清除。
     // 供插件面板感知「查询处理中」（如翻译面板据此提示「已开始翻译」）。
     panelQueryInFlight.value = queryStillInPanel(raw)
+    const startedAt = publishedGeneration.value
+    const request = { icons: [] as IconUpdatedPayload[] }
+    pendingQuery = request
     try {
       // 查询日志由后端 tracing 记录（含脱敏预览），前端不再打印原始输入
       const resp: BridgeQueryResponse = await bridgeQuery(raw, confirm)
@@ -432,7 +462,17 @@ export const useSearchStore = defineStore('search', () => {
       // 确认查询响应已到达（无论结果如何），解除在途标志，允许下一次确认。
       confirmInFlight.value = false
 
-      selectedActionIndex.value = 0
+      // 结果、会话与候选世代必须整包接收，不能把旧 ID 配上新世代。
+      if (resp.generation < currentGeneration.value || resp.candidateGeneration < currentCandidateGeneration.value) return
+      if ((resp.mode === 'search' || resp.mode === 'inline_param') && resp.candidateGeneration < publishedGeneration.value) {
+        // 刷新在查询途中完成，只重放被这次刷新赶上的普通查询。
+        if (!confirm && startedAt < publishedGeneration.value) await doQueryImpl(raw, seq, false, refresh)
+        return
+      }
+      currentGeneration.value = resp.generation
+      currentCandidateGeneration.value = resp.candidateGeneration
+      excludeChooser.value = null
+      if (resp.mode !== 'search') selectedActionIndex.value = 0
 
       // 启动预热未完成时候选缓存世代保持 0（首轮采集完成后才自增）：
       // 空搜索据此改示「正在初始化」而非「无结果」。
@@ -441,13 +481,13 @@ export const useSearchStore = defineStore('search', () => {
 
       switch (resp.mode) {
         case 'search':
-          results.value = resp.results
+          applyResults(resp.results, refresh)
+          request.icons.forEach(patchIcon)
           panelInteraction.value = null
           panelTriggerKeywords = []
           panelMatchModel = null
           currentPluginId.value = null
           sessionMode.value = 'search'
-          selectedIndex.value = 0
           break
         case 'inline_param':
           results.value = []
@@ -457,6 +497,7 @@ export const useSearchStore = defineStore('search', () => {
           sessionMode.value = 'inline_param'
           inlineParamState.value = {
             candidateId: resp.inlineParam.candidateId,
+            candidateGeneration: resp.candidateGeneration,
             triggerKeyword: resp.inlineParam.triggerKeyword,
             paramInput: '',
             userArgCount: resp.inlineParam.userArgCount,
@@ -474,21 +515,13 @@ export const useSearchStore = defineStore('search', () => {
           selectedIndex.value = 0
           break
       }
-
-      // 所有分支同步最新会话代际（单调递增，不倒退）
-      if (resp.generation >= currentGeneration.value) {
-        currentGeneration.value = resp.generation
-      }
-      // 同步候选缓存世代（单调递增；旧前端响应无该字段时为 undefined，保持现值）
-      if (resp.candidateGeneration !== undefined && resp.candidateGeneration >= currentCandidateGeneration.value) {
-        currentCandidateGeneration.value = resp.candidateGeneration
-      }
     } catch (e) {
       if (seq !== querySeq) return
       // 查询失败同样解除在途标志，避免后续 Enter 被永久拦截。
       confirmInFlight.value = false
       console.error('[doQuery] Query failed:', e)
     } finally {
+      if (pendingQuery === request) pendingQuery = null
       // 仅当前查询可清除在途标志：过期响应不得覆盖新查询的在途状态。
       if (seq === querySeq) {
         panelQueryInFlight.value = false
@@ -527,6 +560,7 @@ export const useSearchStore = defineStore('search', () => {
     }
 
     // Search mode
+    if (currentCandidateGeneration.value < publishedGeneration.value) return
     const idx = index ?? selectedIndex.value
     const item = results.value[idx]
     if (!item) return
@@ -549,7 +583,7 @@ export const useSearchStore = defineStore('search', () => {
           actionId: targetActionId,
           queryText: query.value,
           generation: currentGeneration.value,
-        candidateGeneration: currentCandidateGeneration.value,
+          candidateGeneration: currentCandidateGeneration.value,
         })
       } catch (e) {
         console.error('[doConfirm] Plugin wake failed:', e)
@@ -564,6 +598,7 @@ export const useSearchStore = defineStore('search', () => {
     // （镜像 route_confirm：user_arg_count > 0 且 user_args 为空 → 进参数面板）：
     // 窗口保持可见等待参数输入，不适用先隐藏后执行。判定参数取自后端下发的候选数据。
     if (item.userArgCount > 0) {
+      const seq = querySeq
       let resp: ConfirmResponse
       try {
         resp = await bridgeConfirm({
@@ -572,7 +607,7 @@ export const useSearchStore = defineStore('search', () => {
           actionId: targetActionId,
           queryText: query.value,
           generation: currentGeneration.value,
-        candidateGeneration: currentCandidateGeneration.value,
+          candidateGeneration: currentCandidateGeneration.value,
           firstCandidateId,
         })
       } catch (e) {
@@ -580,14 +615,11 @@ export const useSearchStore = defineStore('search', () => {
         return
       }
 
-      // 后端确认响应携带最新代际（进入参数面板是新的会话投影），单调递增更新
+      // 确认在途时，查询、列表或会话都可能已被替换。
+      if (seq !== querySeq || results.value[idx] !== item) return
       if (resp.status === 'enterParamPanel') {
-        if (resp.generation >= currentGeneration.value) {
-          currentGeneration.value = resp.generation
-        }
-        if (resp.candidateGeneration !== undefined && resp.candidateGeneration >= currentCandidateGeneration.value) {
-          currentCandidateGeneration.value = resp.candidateGeneration
-        }
+        if (resp.generation < currentGeneration.value || resp.candidateGeneration !== currentCandidateGeneration.value) return
+        currentGeneration.value = resp.generation
         const fields: ParamField[] = Array.from({ length: resp.userArgCount }, (_, i) => ({
           index: i,
           label: i18n.global.t('search.paramLabel', { n: i + 1 }),
@@ -596,6 +628,7 @@ export const useSearchStore = defineStore('search', () => {
         sessionMode.value = 'param_panel'
         paramPanelState.value = {
           candidateId: resp.candidateId,
+          candidateGeneration: resp.candidateGeneration,
           candidateItem: item,
           fields,
           focusedFieldIndex: 0,
@@ -615,7 +648,7 @@ export const useSearchStore = defineStore('search', () => {
       actionId: targetActionId,
       queryText: query.value,
       generation: currentGeneration.value,
-        candidateGeneration: currentCandidateGeneration.value,
+      candidateGeneration: currentCandidateGeneration.value,
       firstCandidateId,
     }
     resetSessionAndHide()
@@ -631,10 +664,13 @@ export const useSearchStore = defineStore('search', () => {
   /// 参数：index - 目标候选项下标，省略时用当前选中项。
   /// 返回：无（取值失败经全局错误处理器提示，面板不打开）。
   async function openExcludeChooser(index?: number) {
-    const item = results.value[index ?? selectedIndex.value]
+    const idx = index ?? selectedIndex.value
+    const item = results.value[idx]
     if (!item) return
+    const seq = querySeq
     try {
       const options = await bridgeExcludeOptions(item.id, currentCandidateGeneration.value)
+      if (seq !== querySeq || results.value[idx] !== item) return
       excludeChooser.value = {
         item,
         candidateId: item.id,
@@ -712,9 +748,9 @@ export const useSearchStore = defineStore('search', () => {
   }
 
   async function confirmInlineParam() {
-    if (!inlineParamState.value) return
+    if (!inlineParamState.value || parameterExpired.value) return
 
-    const { candidateId, paramInput, userArgCount, triggerKeyword } = inlineParamState.value
+    const { candidateId, candidateGeneration, paramInput, userArgCount, triggerKeyword } = inlineParamState.value
     const args = parseInlineArgs(paramInput)
 
     if (args.length < userArgCount) {
@@ -731,7 +767,7 @@ export const useSearchStore = defineStore('search', () => {
       queryText: triggerKeyword,
       userArgs: args,
       generation: currentGeneration.value,
-        candidateGeneration: currentCandidateGeneration.value,
+      candidateGeneration,
     }
     resetSessionAndHide()
     try {
@@ -752,7 +788,7 @@ export const useSearchStore = defineStore('search', () => {
 
   async function confirmParamPanel() {
     const state = paramPanelState.value
-    if (!state) return
+    if (!state || parameterExpired.value) return
 
     const { candidateId, fields } = state
     const userArgs = fields.map((f) => f.value)
@@ -774,7 +810,7 @@ export const useSearchStore = defineStore('search', () => {
       queryText: query.value,
       userArgs,
       generation: currentGeneration.value,
-        candidateGeneration: currentCandidateGeneration.value,
+      candidateGeneration: state.candidateGeneration,
       firstCandidateId: state.firstCandidateId,
     }
     resetSessionAndHide()
@@ -865,7 +901,7 @@ export const useSearchStore = defineStore('search', () => {
     const n = results.value.length
     if (n === 0) return
     // 循环导航：到顶自动回到末尾
-    selectedIndex.value = (selectedIndex.value - 1 + n) % n
+    selectedIndex.value = selectedIndex.value <= 0 ? n - 1 : selectedIndex.value - 1
   }
 
   async function refreshCandidates(): Promise<number> {
@@ -975,12 +1011,28 @@ export const useSearchStore = defineStore('search', () => {
     applySessionState(event)
   })
 
+  // 采集完成后只重查正在展示的宿主列表；预热另补一次空主页查询。
+  onCandidatesReady((generation) => {
+    if (generation <= publishedGeneration.value) return
+    publishedGeneration.value = generation
+    if (generation <= currentCandidateGeneration.value || pendingQuery || debounceTimer) return
+    if (quickSetupVisible.value || updateNotesVisible.value) return
+    if (sessionMode.value === 'search' || (generation === 1 && sessionMode.value === 'none')) {
+      closeExcludeChooser()
+      void doQueryImpl(query.value, ++querySeq, false, true)
+    }
+  })
+
   // 监听图标异步回填：查询响应只读图标缓存，未命中项由后端后台下载后就地替换。
   // 候选世代不一致说明结果已被刷新，丢弃以免把旧图标贴到新结果上。
-  onIconUpdated((payload) => {
+  function patchIcon(payload: IconUpdatedPayload) {
     if (payload.candidateGeneration !== currentCandidateGeneration.value) return
     const item = results.value.find((r) => r.id === payload.id)
     if (item) item.icon = payload.icon
+  }
+  onIconUpdated((payload) => {
+    pendingQuery?.icons.push(payload)
+    patchIcon(payload)
   })
 
   return {
@@ -989,7 +1041,7 @@ export const useSearchStore = defineStore('search', () => {
     currentGeneration, currentCandidateGeneration, initializing, currentPluginId, pluginMeta,
     panelQueryInFlight,
     confirmInFlight,
-    inlineParamState, paramPanelState,
+    inlineParamState, paramPanelState, parameterExpired,
     excludeChooser, openExcludeChooser, closeExcludeChooser,
     selectExcludeKind, setExcludeKeyword, moveExcludeKind, applyExcludeChooser,
     isIdle, isHomeActive, selectedItem,

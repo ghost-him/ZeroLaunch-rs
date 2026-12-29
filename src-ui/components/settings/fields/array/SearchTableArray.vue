@@ -153,6 +153,7 @@ const hasIconColumn = computed(() =>
 const searching = ref(false)
 const searchError = ref<string | null>(null)
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let requestId = 0
 /** 记录搜索 action 返回或执行失败的警告。 */
 watch(searchError, (error) => {
   if (error) console.warn(`[settings] ${props.field.key}: ${error}`)
@@ -203,10 +204,18 @@ provide(FORM_VALUES_KEY, {
   values: editingValues,
 })
 
+/** 输入变化、立即搜索或卸载时，使挂起的定时器和在途响应同时失效。 */
+function cancelSearch(): void {
+  requestId++
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = null
+  searching.value = false
+}
+
 /** 在输入变化后延迟执行 schema action 搜索。 */
 function onSearchInput(): void {
   if (props.field.readOnly) return
-  if (debounceTimer) clearTimeout(debounceTimer)
+  cancelSearch()
   if (!query.value) {
     searchResults.value = []
     searchError.value = null
@@ -217,6 +226,8 @@ function onSearchInput(): void {
 
 /** 执行配置 data action，并验证返回值满足 SearchTable 数据契约。 */
 async function doSearch(searchQuery: string): Promise<void> {
+  cancelSearch()
+  const id = requestId
   const source = searchSource.value
   if (props.field.readOnly) return
   if (!source) return
@@ -237,6 +248,7 @@ async function doSearch(searchQuery: string): Promise<void> {
       source.sourceAction,
       { query: searchQuery },
     )
+    if (id !== requestId) return
     if (!Array.isArray(result) || !result.every(isRecord)) {
       searchResults.value = []
       searchError.value = t('settings.searchActionInvalid')
@@ -252,10 +264,11 @@ async function doSearch(searchQuery: string): Promise<void> {
     }
     searchResults.value = result
   } catch (error) {
+    if (id !== requestId) return
     searchResults.value = []
     searchError.value = t('settings.searchActionFailed', { message: formatErrorMessage(error) })
   } finally {
-    searching.value = false
+    if (id === requestId) searching.value = false
   }
 }
 
@@ -389,9 +402,7 @@ onMounted(() => {
   if (searchSource.value && !props.field.readOnly) void doSearch('')
 })
 
-onBeforeUnmount(() => {
-  if (debounceTimer) clearTimeout(debounceTimer)
-})
+onBeforeUnmount(cancelSearch)
 </script>
 
 <style scoped>

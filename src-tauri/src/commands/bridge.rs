@@ -251,11 +251,11 @@ pub async fn bridge_query(
     }
     .with_trace_id(&trace_id)?;
 
+    let candidate_generation = routed.candidate_generation;
     match routed.response {
         QueryResponse::List { results } => {
             let core_handle = state.get_core_handle();
             let host_api = state.get_host_api();
-            let candidate_generation = session_dispatcher.get_candidates_generation();
 
             // 图标只走缓存：查询响应绝不等待提取/下载（URL 图标要抓页面 HTML + 多级
             // favicon 回退，单条最坏可达数十秒）。未命中先用空串占位，由后台补齐后
@@ -321,7 +321,7 @@ pub async fn bridge_query(
             Ok(BridgeQueryResponse {
                 mode: HostView::Search.as_str().to_string(),
                 generation: routed.generation,
-                candidate_generation: session_dispatcher.get_candidates_generation(),
+                candidate_generation,
                 results: Vec::new(),
                 panel_type: None,
                 panel_data: None,
@@ -349,7 +349,7 @@ pub async fn bridge_query(
             Ok(BridgeQueryResponse {
                 mode: mode.to_string(),
                 generation: routed.generation,
-                candidate_generation: session_dispatcher.get_candidates_generation(),
+                candidate_generation,
                 results: Vec::new(),
                 panel_type: Some(panel_type),
                 panel_data: Some(data),
@@ -369,7 +369,7 @@ pub async fn bridge_query(
             Ok(BridgeQueryResponse {
                 mode: HostView::InlineParam.as_str().to_string(),
                 generation: routed.generation,
-                candidate_generation: session_dispatcher.get_candidates_generation(),
+                candidate_generation,
                 results: Vec::new(),
                 panel_type: None,
                 panel_data: None,
@@ -455,12 +455,13 @@ pub async fn bridge_confirm(
         },
         ConfirmOutcome::EnterParamPanel {
             candidate_id,
+            candidate_generation,
             user_arg_count,
         } => BridgeConfirmResponse::EnterParamPanel {
             candidate_id,
             user_arg_count,
             generation: routed.generation,
-            candidate_generation: session_dispatcher.get_candidates_generation(),
+            candidate_generation,
         },
     })
 }

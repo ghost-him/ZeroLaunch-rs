@@ -15,7 +15,8 @@ use tauri::State;
 use tracing::Span;
 
 /// 返回搜索准确率统计快照（总次数、首位命中次数、首位命中内的子串匹配计数、启动排行与非首位启动排行）。
-#[tauri::command]
+/// 聚合随历史长度增长，交给异步运行时，避免占用窗口事件线程。
+#[tauri::command(async)]
 pub fn stats_get_search_accuracy(state: State<'_, Arc<AppState>>) -> SearchAccuracySnapshot {
     state.get_search_accuracy().snapshot()
 }

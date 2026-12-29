@@ -37,6 +37,7 @@
     "paramCountHint": "Enter {n} parameters (space-separated; a backslash escapes spaces)",
     "typeToSearch": "Type to start searching",
     "refreshDatabase": "Refresh database",
+    "candidatesChanged": "The result list changed. Press Esc to go back and select the item again.",
     "refreshDone": "Database refreshed",
     "openSettings": "Open settings",
     "hideResult": "Don't show again",

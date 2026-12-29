@@ -40,7 +40,7 @@
         >
           <div class="hero-copy">
             <span class="hero-label">{{ t('settings.statistics.accuracyLabel') }}</span>
-            <span class="hero-value">{{ accuracyText }}</span>
+            <span class="hero-value">{{ accuracyPercent.toFixed(1) }}%</span>
             <span class="hero-sub">
               {{ t('settings.statistics.hits', { success: data.success, total: data.total }) }}
             </span>
@@ -66,7 +66,7 @@
                 :text="t('settings.statistics.substringRateTip')"
               />
             </span>
-            <span class="card-value">{{ substringRateText }}</span>
+            <span class="card-value">{{ data.substringEligible ? substringPercent.toFixed(1) + '%' : '—' }}</span>
           </div>
           <n-progress
             type="line"
@@ -80,13 +80,15 @@
 
         <div class="rank-grid">
           <n-card
+            v-for="rank in rankings"
+            :key="rank.key"
             class="rank-card"
             content-style="display: flex; flex-direction: column; gap: 10px;"
           >
-            <span class="card-label">{{ t('settings.statistics.topLaunches') }}</span>
-            <ol v-if="data.topLaunches.length > 0" class="rank-list">
+            <span class="card-label">{{ rank.title }}</span>
+            <ol v-if="rank.items.length > 0" class="rank-list">
               <li
-                v-for="(item, index) in data.topLaunches"
+                v-for="(item, index) in rank.items"
                 :key="`${item.candidate}-${index}`"
                 class="rank-row"
               >
@@ -108,58 +110,16 @@
                   </div>
                   <n-progress
                     type="line"
-                    :percentage="rankPercent(item.count, topLaunchesMax)"
+                    :percentage="percent(item.count, rank.items[0].count)"
                     :height="4"
                     :show-indicator="false"
-                    :color="themeVars.primaryColor"
+                    :color="rank.color"
                   />
                 </div>
               </li>
             </ol>
             <n-text v-else depth="3" class="rank-empty">
-              {{ t('settings.statistics.noRecord') }}
-            </n-text>
-          </n-card>
-
-          <n-card
-            class="rank-card"
-            content-style="display: flex; flex-direction: column; gap: 10px;"
-          >
-            <span class="card-label">{{ t('settings.statistics.topNonFirstLaunches') }}</span>
-            <ol v-if="data.topNonFirstLaunches.length > 0" class="rank-list">
-              <li
-                v-for="(item, index) in data.topNonFirstLaunches"
-                :key="`${item.candidate}-${index}`"
-                class="rank-row"
-              >
-                <n-tag
-                  class="rank-index"
-                  size="small"
-                  round
-                  :bordered="false"
-                  :type="index === 0 ? 'primary' : 'default'"
-                >
-                  {{ index + 1 }}
-                </n-tag>
-                <div class="rank-body">
-                  <div class="rank-line">
-                    <span class="rank-name" :title="item.candidate">{{ item.candidate }}</span>
-                    <span class="rank-count">
-                      {{ t('settings.statistics.launchCount', { count: item.count }) }}
-                    </span>
-                  </div>
-                  <n-progress
-                    type="line"
-                    :percentage="rankPercent(item.count, topNonFirstMax)"
-                    :height="4"
-                    :show-indicator="false"
-                    :color="themeVars.errorColor"
-                  />
-                </div>
-              </li>
-            </ol>
-            <n-text v-else depth="3" class="rank-empty">
-              {{ t('settings.statistics.noNonFirstRecord') }}
+              {{ rank.empty }}
             </n-text>
           </n-card>
         </div>
@@ -169,7 +129,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useI18n } from 'vue-i18n'
 import SettingsPageHeader from '../components/settings/SettingsPageHeader.vue'
 import HelpTip from '../components/settings/HelpTip.vue'
@@ -203,7 +164,7 @@ const themeVars = useThemeVars()
 const loading = ref(true)
 const loadError = ref<string | null>(null)
 const exporting = ref(false)
-const data = ref<SearchAccuracySnapshot>({
+const data = shallowRef<SearchAccuracySnapshot>({
   total: 0,
   success: 0,
   substringMatches: 0,
@@ -212,36 +173,15 @@ const data = ref<SearchAccuracySnapshot>({
   topNonFirstLaunches: [],
 })
 
-/** 已收到实时推送：初次快照晚到时不得覆盖更新的事件数据。 */
-let liveReceived = false
-/** 统计更新事件的注销句柄（卸载时调用）。 */
-let unlistenStats: (() => void) | null = null
+/** 百分比保留一位小数，空样本的进度条归零。 */
+function percent(count: number, total: number): number {
+  return total === 0 ? 0 : Number(((count / total) * 100).toFixed(1))
+}
 
-/** 首位命中率：总次数为 0 时无意义，显示占位符。 */
-const accuracyText = computed(() => {
-  if (data.value.total === 0) return '—'
-  return `${((data.value.success / data.value.total) * 100).toFixed(1)}%`
-})
-
-/** 首位命中记录中的传统算法匹配率：可比较的首位命中为 0 时显示占位符。 */
-const substringRateText = computed(() => {
-  if (data.value.substringEligible === 0) return '—'
-  return `${((data.value.substringMatches / data.value.substringEligible) * 100).toFixed(1)}%`
-})
-
-/** 环形进度百分比（0–100），无样本时为 0。 */
-const accuracyPercent = computed(() => {
-  if (data.value.total === 0) return 0
-  const ratio = Math.min(1, Math.max(0, data.value.success / data.value.total))
-  return Number((ratio * 100).toFixed(1))
-})
-
-/** 首位命中记录中的直接子串匹配进度（0–100），无有效样本时为 0。 */
-const substringPercent = computed(() => {
-  if (data.value.substringEligible === 0) return 0
-  const ratio = Math.min(1, Math.max(0, data.value.substringMatches / data.value.substringEligible))
-  return Number((ratio * 100).toFixed(1))
-})
+const accuracyPercent = computed(() => percent(data.value.success, data.value.total))
+const substringPercent = computed(() =>
+  percent(data.value.substringMatches, data.value.substringEligible),
+)
 
 /** 首位命中记录中未直接匹配、由匹配算法进一步联想找到的次数。 */
 const substringExtra = computed(
@@ -266,37 +206,49 @@ const substringHint = computed(() => {
   )
 })
 
-/** 最常启动排行的最大次数，作为相对进度的满格基准（空列表按 1 处理避免除零）。 */
-const topLaunchesMax = computed(() =>
-  Math.max(1, ...data.value.topLaunches.map((item) => item.count)),
-)
+/** 两张榜单均由后端按次数降序返回，直接取首项作为进度条的满格基准。 */
+const rankings = computed(() => [
+  {
+    key: 'topLaunches',
+    title: t('settings.statistics.topLaunches'),
+    items: data.value.topLaunches,
+    color: themeVars.value.primaryColor,
+    empty: t('settings.statistics.noRecord'),
+  },
+  {
+    key: 'topNonFirstLaunches',
+    title: t('settings.statistics.topNonFirstLaunches'),
+    items: data.value.topNonFirstLaunches,
+    color: themeVars.value.errorColor,
+    empty: t('settings.statistics.noNonFirstRecord'),
+  },
+])
 
-/** 非首位启动排行的最大次数，作为相对进度的满格基准（空列表按 1 处理避免除零）。 */
-const topNonFirstMax = computed(() =>
-  Math.max(1, ...data.value.topNonFirstLaunches.map((item) => item.count)),
-)
+let requestId = 0
+let disposed = false
+let unlistenStats: (() => void) | undefined
 
-/** 排行项相对榜首的进度百分比（0–100）。 */
-function rankPercent(count: number, max: number): number {
-  if (count <= 0) return 0
-  return Number((Math.min(1, count / max) * 100).toFixed(1))
-}
-
-/** 读取统计快照；失败时展示错误文案（已收到实时推送时以实时数据为准）。 */
+/** 首次加载和实时刷新共用一个读取入口，较早发出的请求不得覆盖新结果。 */
 async function load() {
-  loading.value = true
-  loadError.value = null
+  if (disposed) return
+  const id = ++requestId
   try {
-    const fetched = await statsGetSearchAccuracy()
-    // 事件先到说明 fetched 已过期：实时数据优先。
-    if (!liveReceived) data.value = fetched
+    // 先监听再查可见性，避免等待 IPC 时错过重新聚焦。隐藏期间只保留一个监听。
+    window.addEventListener('focus', load, { once: true })
+    // 可见性只用于省去后台聚合，查询失败时仍允许读取统计。
+    const visible = await getCurrentWindow().isVisible().catch(() => true)
+    if (id !== requestId || !visible) return
+    window.removeEventListener('focus', load)
+    const snapshot = await statsGetSearchAccuracy()
+    if (id !== requestId) return
+    data.value = snapshot
+    loadError.value = null
   } catch (e) {
-    // 实时推送已到达时不再用初始化失败覆盖界面。
-    if (!liveReceived) {
+    if (id === requestId) {
       loadError.value = t('settings.statistics.loadFailed', { message: formatErrorMessage(e) })
     }
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
@@ -316,18 +268,24 @@ async function exportData() {
 }
 
 onMounted(async () => {
-  unlistenStats = await onSearchAccuracyUpdated((snapshot) => {
-    liveReceived = true
-    loadError.value = null
-    data.value = snapshot
-    loading.value = false
-  })
+  // 先订阅再读取，避免漏掉初次加载期间的启动。快速切换页面时订阅可能晚于卸载完成。
+  try {
+    unlistenStats = await onSearchAccuracyUpdated(load)
+  } catch (error) {
+    console.warn('[statistics] 监听统计更新失败', error)
+  }
+  if (disposed) {
+    unlistenStats?.()
+    return
+  }
   await load()
 })
 
 onUnmounted(() => {
+  disposed = true
+  requestId++
+  window.removeEventListener('focus', load)
   unlistenStats?.()
-  unlistenStats = null
 })
 </script>
 

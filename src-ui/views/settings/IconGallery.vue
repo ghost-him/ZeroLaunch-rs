@@ -14,7 +14,7 @@
       >
         <div class="icon-gallery-pane">
           <div class="icon-gallery-toolbar">
-            <NButton type="primary" :loading="retryingAll" :disabled="loading" @click="handleRetryAll">
+            <NButton type="primary" :loading="retryingAll" :disabled="loading" @click="load(true)">
               {{ t('settings.iconGalleryPage.retryAll') }}
             </NButton>
             <NText v-if="missingCount > 0" depth="3" class="icon-gallery-filling">
@@ -89,7 +89,8 @@ import ComponentConfigLoader from '@/components/settings/ComponentConfigLoader.v
 import SettingsPageHeader from '@/components/settings/SettingsPageHeader.vue'
 import type { ComponentInfo } from '@/bridge/contract'
 import { iconGalleryList, iconGalleryRetryAll } from '@/bridge/commands'
-import type { IconGalleryEntry, IconGalleryList } from '@/bridge/commands'
+import type { IconGalleryEntry } from '@/bridge/commands'
+import type { IconUpdatedPayload } from '@/bridge/contract'
 import { onIconUpdated } from '@/bridge/events'
 import { resolveText } from '@/i18n'
 import { FIELD_REVEAL_KEY, type FieldRevealTarget } from '@/utils/fieldReveal'
@@ -127,53 +128,37 @@ const activeTab = ref('gallery')
 const entries = ref<IconGalleryEntry[]>([])
 /** 列表对应的候选世代；后台回填事件按世代过滤。 */
 const generation = ref(0)
-/** 列表加载完成前先缓存回填事件，加载后统一应用，避免早到的图标被丢弃。 */
-const pendingIcons = new Map<number, string>()
-/** 列表是否已加载（决定回填事件是直接应用还是先缓存）。 */
-let loaded = false
-/** `bridge-icon-updated` 监听句柄（卸载时注销）。 */
-let unlisten: UnlistenFn | null = null
-
-/** 首次加载中：只读缓存，缺失图标由后端后台补齐。 */
+/** 只在列表替换时重建，避免每个回填事件都扫描整页。 */
+const entriesById = computed(() => new Map(entries.value.map((entry) => [entry.id, entry])))
 const loading = ref(false)
-/** 整体重试中。 */
 const retryingAll = ref(false)
-/** 仍在等待后台补齐的图标数（为 0 时隐藏进度提示）。 */
 const missingCount = computed(() => entries.value.filter((entry) => !entry.icon).length)
+const pendingIcons: IconUpdatedPayload[] = []
+let unlisten: UnlistenFn | null = null
+let disposed = false
 
-/** 应用一页列表（同时更新世代）。 */
-function apply(list: IconGalleryList) {
-  generation.value = list.generation
-  entries.value = list.entries
+/** 同一 ID 在不同世代可能属于不同程序。 */
+function patchIcon(payload: IconUpdatedPayload) {
+  if (payload.candidateGeneration !== generation.value) return
+  const entry = entriesById.value.get(payload.id)
+  if (entry) entry.icon = payload.icon
 }
 
-/** 按候选 id 就地替换图标。 */
-function patchIcon(id: number, icon: string) {
-  const index = entries.value.findIndex((entry) => entry.id === id)
-  if (index >= 0) entries.value[index].icon = icon
-}
-
-/** 加载列表；失败时提示并保留当前内容。 */
-async function load() {
-  loading.value = true
+/** 首次加载和重试期间都可能先收到图标。失败时保留旧列表及其回填。 */
+async function load(retry = false) {
+  if (loading.value || retryingAll.value) return
+  const busy = retry ? retryingAll : loading
+  busy.value = true
   try {
-    apply(await iconGalleryList())
+    const list = await (retry ? iconGalleryRetryAll() : iconGalleryList())
+    generation.value = list.generation
+    entries.value = list.entries
   } catch (e) {
-    message.error(formatErrorMessage(e))
+    if (!disposed) message.error(formatErrorMessage(e))
   } finally {
-    loading.value = false
-  }
-}
-
-/** 整体重试：后端清空失败记录并重新排队补齐未缓存图标，返回当前列表。 */
-async function handleRetryAll() {
-  retryingAll.value = true
-  try {
-    apply(await iconGalleryRetryAll())
-  } catch (e) {
-    message.error(formatErrorMessage(e))
-  } finally {
-    retryingAll.value = false
+    busy.value = false
+    pendingIcons.forEach(patchIcon)
+    pendingIcons.length = 0
   }
 }
 
@@ -201,26 +186,21 @@ function revealTarget(): FieldRevealTarget | null {
 watch(revealTarget, focusTargetTab, { immediate: true })
 
 onMounted(async () => {
-  unlisten = await onIconUpdated((payload) => {
-    if (!loaded) {
-      pendingIcons.set(payload.id, payload.icon)
-      return
-    }
-    if (payload.candidateGeneration === generation.value) {
-      patchIcon(payload.id, payload.icon)
-    }
+  const stop = await onIconUpdated((payload) => {
+    if (loading.value || retryingAll.value) pendingIcons.push(payload)
+    else patchIcon(payload)
   })
-  await load()
-  loaded = true
-  for (const [id, icon] of pendingIcons) {
-    patchIcon(id, icon)
+  if (disposed) {
+    stop()
+    return
   }
-  pendingIcons.clear()
+  unlisten = stop
+  await load()
 })
 
 onUnmounted(() => {
+  disposed = true
   unlisten?.()
-  unlisten = null
 })
 </script>
 

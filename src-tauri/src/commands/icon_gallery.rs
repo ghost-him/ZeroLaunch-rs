@@ -50,19 +50,6 @@ pub struct GalleryIconList {
 /// 展示上限：候选缓存可能很大，限制单次 IPC 载荷与首屏渲染量。
 const MAX_GALLERY_ICONS: usize = 500;
 
-/// 从候选缓存中取出带图标来源的候选项（空图标表示不需要图标，不入列表）。
-/// 参数：state - 应用状态。
-/// 返回：保持缓存顺序、最多 MAX_GALLERY_ICONS 条的候选项。
-fn icon_candidates(state: &AppState) -> Vec<SearchCandidate> {
-    state
-        .get_session_dispatcher()
-        .get_cached_candidates()
-        .into_iter()
-        .filter(|candidate| !candidate.icon.is_empty())
-        .take(MAX_GALLERY_ICONS)
-        .collect()
-}
-
 /// 读取单条候选项的已缓存图标。
 /// 参数：host_api - 宿主执行体；candidate - 候选项。
 /// 返回：图标 data URL；未缓存时为空串（未命中属于正常状态，不是错误）。
@@ -90,16 +77,21 @@ fn source_text(icon: &IconRequest) -> String {
 /// 参数：state - 应用状态；retry - true 时先清空全部失败记录。
 /// 返回：当前候选世代与图标条目，保持候选缓存顺序。
 async fn collect_icons(state: &AppState, retry: bool) -> GalleryIconList {
-    let candidates = icon_candidates(state);
+    let snapshot = state.get_session_dispatcher().candidate_snapshot();
+    let generation = snapshot.generation();
+    let candidates = snapshot.get_candidates();
     let host_api = state.get_host_api();
     if retry {
         host_api.clear_icon_failures();
     }
-    let generation = state.get_session_dispatcher().get_candidates_generation();
 
-    let mut entries = Vec::with_capacity(candidates.len());
+    let mut entries = Vec::with_capacity(candidates.len().min(MAX_GALLERY_ICONS));
     let mut missing = Vec::new();
-    for candidate in &candidates {
+    for candidate in candidates
+        .iter()
+        .filter(|candidate| !candidate.icon.is_empty())
+        .take(MAX_GALLERY_ICONS)
+    {
         let icon = cached_icon(&host_api, candidate).await;
         if icon.is_empty() {
             missing.push((candidate.id, candidate.icon.clone()));

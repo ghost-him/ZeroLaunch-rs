@@ -327,12 +327,14 @@ pub(crate) async fn init_app_state(
     // 采集在后台完成（冷启动首次扫描可能数秒）。前端收到 candidates-ready 后
     // 重放当前输入，因此预热期间的查询不阻塞、也不阻塞热键唤醒。
     let dispatcher_for_warmup = state.get_session_dispatcher().clone();
-    let app_handle_for_warmup = state.get_main_handle();
+    let app_handle_for_candidates = state.get_main_handle();
+    dispatcher_for_warmup.set_candidates_ready_emitter(Arc::new(move |generation| {
+        let _ = app_handle_for_candidates.emit("candidates-ready", generation);
+    }));
     tauri::async_runtime::spawn(async move {
         dispatcher_for_warmup.refresh_candidates().await;
         let count = dispatcher_for_warmup.get_cached_candidates_count();
         info!("候选项预热完成，共 {} 个", count);
-        let _ = app_handle_for_warmup.emit("candidates-ready", ());
     });
     info!("Phase 4 完成: 第三方插件加载完成，候选项采集已转入后台");
 

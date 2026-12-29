@@ -67,6 +67,12 @@ impl CachedCandidateData {
         self.generation += 1;
     }
 
+    /// 从已发布的快照继承世代再递增。新采集的缓存自身总是从 0 开始。
+    pub fn advance_generation_from(&mut self, previous: &Self) {
+        self.generation = previous.generation;
+        self.bump_generation();
+    }
+
     /// 导出跨 RPC 序列化快照（与 from_data 一一对应）。
     /// 用于搜索流水线组件（引擎/增强器）经 RPC 接收宿主候选缓存。
     pub fn to_data(&self) -> CandidateCacheSnapshot {

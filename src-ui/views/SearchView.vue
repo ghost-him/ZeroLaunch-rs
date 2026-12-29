@@ -93,7 +93,7 @@ import ParamPanel from '../components/search/ParamPanel.vue'
 import ExcludeChooserPanel from '../components/search/ExcludeChooserPanel.vue'
 import QuickSetupPanel from '../components/search/QuickSetupPanel.vue'
 import UpdateNotesPanel from '../components/search/UpdateNotesPanel.vue'
-import { onCandidatesReady, onConfigChanged, onShowWindow } from '../bridge/events'
+import { onConfigChanged, onShowWindow } from '../bridge/events'
 import { registerErrorHandler, configGetSettings, copyToClipboard } from '../bridge/commands'
 import type { BridgeError } from '../bridge/commands'
 import { formatErrorTitle } from '../utils/errors'
@@ -170,7 +170,6 @@ watch(
 
 let unlistenConfig: (() => void) | null = null
 let unlistenShowWindow: (() => void) | null = null
-let unlistenCandidatesReady: (() => void) | null = null
 
 /** 复制错误文本到剪贴板（经宿主写入）；成功与失败均给出提示，不静默复制。 */
 async function handleCopyError(text: string) {
@@ -205,16 +204,6 @@ onMounted(async () => {
   await loadDragSetting()
 
   unlistenConfig = await onConfigChanged((payload) => {
-    // DataSource/KeywordOptimizer 变更时刷新候选项
-    if (payload.componentType === 'DataSource' || payload.componentType === 'KeywordOptimizer') {
-      searchStore.refreshCandidates()
-    }
-    // 结果排除变更（设置页增删规则 / 结果页右键隐藏）：后端在推送本事件前已完成候选重建
-    // （事件顺序：dispatcher handle_config_event → 前端 config-changed），此处按当前查询
-    // 重渲染即可；再显式刷新会二次递增候选项世代，使紧随其后的确认被代际校验拒绝。
-    if (payload.componentType === 'ExclusionRule' && searchStore.sessionMode === 'search') {
-      searchStore.doQuery(searchStore.query)
-    }
     // 外观配置变更时重新计算窗口尺寸（宽度/高度/字体可能变化）
     if (payload.componentId === 'appearance-config') {
       nextTick(() => resizeWindow())
@@ -247,22 +236,21 @@ onMounted(async () => {
       searchStore.doQuery('')
     }
   })
+})
 
-  // 启动预热在后台完成：此前建立的会话可能命中空缓存（无结果/空主页），
-  // 缓存就绪后重放当前输入；插件会话由插件自身节奏驱动，不在此打扰。
-  unlistenCandidatesReady = await onCandidatesReady(() => {
-    // 快速设置页 / 更新内容页显示期间不重放查询：页面不依赖候选列表。
-    if (searchStore.quickSetupVisible || searchStore.updateNotesVisible) return
-    if (searchStore.sessionMode === 'search' || searchStore.sessionMode === 'none') {
-      searchStore.doQuery(searchStore.query)
-    }
-  })
+// 列表替换后右键菜单中的下标已失效。
+watch(() => searchStore.results, () => { ctxVisible.value = false })
+
+// 参数输入期间不替换选中的目标，也不清空用户已经输入的内容。
+watch(() => searchStore.parameterExpired, (expired, _, onCleanup) => {
+  if (!expired) return
+  const hint = message.warning(t('search.candidatesChanged'), { duration: 0 })
+  onCleanup(() => hint.destroy())
 })
 
 onUnmounted(() => {
   unlistenConfig?.()
   unlistenShowWindow?.()
-  unlistenCandidatesReady?.()
 })
 </script>
 

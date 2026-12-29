@@ -74,13 +74,15 @@ pub async fn debug_test_search_time(
 
     let session_dispatcher = state.get_session_dispatcher();
     let start = std::time::Instant::now();
-    let scored = session_dispatcher.debug_search(&query).await;
+    let (snapshot, scored) = session_dispatcher
+        .debug_search_snapshot(&query, false)
+        .await;
     let duration_ms = start.elapsed().as_millis() as u64;
 
     Ok(SearchTimingResult {
         duration_ms,
         result_count: scored.len(),
-        total_candidates: session_dispatcher.get_cached_candidates_count(),
+        total_candidates: snapshot.get_candidates().len(),
     })
 }
 
@@ -147,13 +149,13 @@ pub async fn debug_search_detail(
 
     let session_dispatcher = state.get_session_dispatcher();
     // 全量评分（不截断 top_k），复现旧版调试页"观察所有候选分数分解"的能力
-    let scored = session_dispatcher.debug_search_all(&query).await;
+    let (snapshot, scored) = session_dispatcher.debug_search_snapshot(&query, true).await;
 
     let items: Vec<SearchDetailItem> = scored
         .into_iter()
         .enumerate()
         .filter_map(|(i, sc)| {
-            let candidate = session_dispatcher.get_cached_candidate_by_id(sc.candidate_id)?;
+            let candidate = snapshot.get_candidate(sc.candidate_id)?;
             Some(SearchDetailItem {
                 rank: i + 1,
                 candidate_id: sc.candidate_id,

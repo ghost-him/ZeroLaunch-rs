@@ -37,6 +37,7 @@
     "paramCountHint": "輸入 {n} 個參數（空格分隔，\\ 轉義空格）",
     "typeToSearch": "輸入關鍵字開始搜尋",
     "refreshDatabase": "重新整理資料庫",
+    "candidatesChanged": "候選清單已重新整理，請按 Esc 返回並重新選取。",
     "refreshDone": "資料庫已重新整理",
     "openSettings": "開啟設定",
     "hideResult": "不再顯示",

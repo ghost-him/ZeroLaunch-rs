@@ -122,14 +122,13 @@ impl Configurable for CandidateRegistryConfig {
         match action {
             "search_candidates" => {
                 let query = params.get("query").and_then(|v| v.as_str()).unwrap_or("");
-                let candidates = self.session_dispatcher.get_cached_candidates();
+                let snapshot = self.session_dispatcher.candidate_snapshot();
                 let query_lower = query.to_lowercase();
-                let plugin_handle = self.plugin_handle.clone();
 
-                // 现在已是 async 上下文，直接 await
                 let mut results: Vec<CandidateSummary> = Vec::new();
-                for c in candidates
-                    .into_iter()
+                for c in snapshot
+                    .get_candidates()
+                    .iter()
                     .filter(|c| {
                         if query.is_empty() {
                             true
@@ -140,11 +139,11 @@ impl Configurable for CandidateRegistryConfig {
                     })
                     .take(50)
                 {
-                    let icon_data = plugin_handle.get_icon_or_default(c.icon.clone()).await;
+                    let icon_data = self.plugin_handle.get_icon_or_default(c.icon.clone()).await;
 
                     let icon_url = to_data_url(&icon_data);
                     results.push(CandidateSummary {
-                        name: c.name,
+                        name: c.name.clone(),
                         target: c.target.payload().to_string(),
                         target_type: c.target.target_type().as_str().to_string(),
                         target_json: serde_json::to_string(&c.target).unwrap_or_default(),

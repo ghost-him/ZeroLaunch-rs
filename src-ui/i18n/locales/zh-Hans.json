@@ -37,6 +37,7 @@
     "paramCountHint": "输入 {n} 个参数（空格分隔，\\ 转义空格）",
     "typeToSearch": "输入关键字开始搜索",
     "refreshDatabase": "刷新数据库",
+    "candidatesChanged": "候选列表已刷新，请按 Esc 返回并重新选择。",
     "refreshDone": "数据库已刷新",
     "openSettings": "打开设置",
     "hideResult": "不再显示",

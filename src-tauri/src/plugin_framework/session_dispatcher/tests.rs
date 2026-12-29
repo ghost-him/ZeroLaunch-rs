@@ -611,7 +611,14 @@ async fn plugin_candidate_confirm_wakes_via_executor_pipeline() {
 
     // 统一确认路径：resolve → execute → wake_plugin
     dispatcher
-        .execute_candidate(candidate_id, 0, "open", "", &[], None)
+        .execute_candidate(
+            candidate_id,
+            dispatcher.candidate_snapshot(),
+            "open",
+            "",
+            &[],
+            None,
+        )
         .await
         .expect("插件候选确认应成功");
 
@@ -912,6 +919,10 @@ async fn route_query_ui_inline_param_writes_inline_projection() {
     };
     assert_eq!(trigger_keyword, "echo");
     assert_eq!(user_arg_count, 1);
+    assert_eq!(
+        routed.candidate_generation,
+        dispatcher.get_candidates_generation()
+    );
     assert_eq!(
         dispatcher.current_view_str(),
         "inline_param",
@@ -1295,12 +1306,17 @@ impl ActionExecutor for RecordingExecutor {
 
 /// 写入单个 App 候选项并返回其 id（id 由 add_candidate 分配）。
 fn seed_app_candidate(dispatcher: &SessionDispatcher) -> CandidateId {
+    seed_candidate(dispatcher, ExecutionTarget::App("test.app".to_string()))
+}
+
+/// 用指定执行目标重建单条缓存，重现刷新后 ID 被复用的情况。
+fn seed_candidate(dispatcher: &SessionDispatcher, target: ExecutionTarget) -> CandidateId {
     let mut cache = CachedCandidateData::new();
     cache.add_candidate(SearchCandidate {
         id: 0,
         name: "测试应用".to_string(),
         icon: IconRequest::Path(String::new()),
-        target: ExecutionTarget::App("test.app".to_string()),
+        target,
         keywords: Vec::new(),
         bias: 0.0,
         trigger_keywords: Vec::new(),
@@ -1353,7 +1369,7 @@ async fn executed_candidate_records_accuracy() {
     dispatcher
         .execute_candidate(
             candidate_id,
-            0,
+            dispatcher.candidate_snapshot(),
             ACTION_EXECUTE,
             " 测试 ",
             &[],
@@ -1364,7 +1380,7 @@ async fn executed_candidate_records_accuracy() {
     dispatcher
         .execute_candidate(
             candidate_id,
-            0,
+            dispatcher.candidate_snapshot(),
             ACTION_EXECUTE,
             "别的",
             &[],
@@ -1421,7 +1437,14 @@ async fn wake_existing_first_rewrites_default_action() {
     set_wake_setting(&dispatcher, true, true).await;
 
     dispatcher
-        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
+        .execute_candidate(
+            candidate_id,
+            dispatcher.candidate_snapshot(),
+            ACTION_EXECUTE,
+            "",
+            &[],
+            None,
+        )
         .await
         .expect("开关开启时确认应成功");
 
@@ -1438,7 +1461,14 @@ async fn wake_existing_first_disabled_keeps_default_action() {
     set_wake_setting(&dispatcher, false, true).await;
 
     dispatcher
-        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
+        .execute_candidate(
+            candidate_id,
+            dispatcher.candidate_snapshot(),
+            ACTION_EXECUTE,
+            "",
+            &[],
+            None,
+        )
         .await
         .expect("开关关闭时确认应成功");
 
@@ -1455,7 +1485,14 @@ async fn wake_existing_first_does_not_rewrite_non_default_action() {
     set_wake_setting(&dispatcher, true, true).await;
 
     dispatcher
-        .execute_candidate(candidate_id, 0, "execute_admin", "", &[], None)
+        .execute_candidate(
+            candidate_id,
+            dispatcher.candidate_snapshot(),
+            "execute_admin",
+            "",
+            &[],
+            None,
+        )
         .await
         .expect("非默认动作确认应成功");
 
@@ -1472,7 +1509,14 @@ async fn wake_failure_without_fallback_does_not_launch() {
     set_wake_setting(&dispatcher, true, false).await;
 
     dispatcher
-        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
+        .execute_candidate(
+            candidate_id,
+            dispatcher.candidate_snapshot(),
+            ACTION_EXECUTE,
+            "",
+            &[],
+            None,
+        )
         .await
         .expect("回退关闭时确认仍应成功");
 
@@ -1489,7 +1533,14 @@ async fn wake_failure_with_fallback_launches_default_action() {
     set_wake_setting(&dispatcher, true, true).await;
 
     dispatcher
-        .execute_candidate(candidate_id, 0, ACTION_EXECUTE, "", &[], None)
+        .execute_candidate(
+            candidate_id,
+            dispatcher.candidate_snapshot(),
+            ACTION_EXECUTE,
+            "",
+            &[],
+            None,
+        )
         .await
         .expect("回退开启时确认应成功");
 
@@ -2230,10 +2281,20 @@ async fn route_confirm_rejects_pinned_panel_owner() {
     );
 }
 
-/// 首次刷新经闸门放行后确实写入缓存（世代递增），而不是被合并逻辑跳过。
+/// 每轮采集都从上一次发布的世代继续递增，首次采集同时结束预热。
 #[tokio::test]
-async fn refresh_candidates_runs_through_gate_on_first_call() {
-    let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+async fn refresh_candidates_advances_generation_on_every_publish() {
+    let dispatcher = Arc::new(SessionDispatcher::new(Arc::new(PluginRegistry::new())));
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let received = observed.clone();
+    let weak = Arc::downgrade(&dispatcher);
+    dispatcher.set_candidates_ready_emitter(Arc::new(move |generation| {
+        assert_eq!(
+            weak.upgrade().unwrap().get_candidates_generation(),
+            generation
+        );
+        received.lock().push(generation);
+    }));
     let before = dispatcher.get_candidates_generation();
     assert!(!dispatcher.candidates_ready(), "初始应为未就绪");
 
@@ -2245,4 +2306,100 @@ async fn refresh_candidates_runs_through_gate_on_first_call() {
         "首个请求必须真正执行采集并写入缓存"
     );
     assert!(dispatcher.candidates_ready(), "采集完成后应就绪");
+
+    dispatcher.refresh_candidates().await;
+    assert_eq!(dispatcher.get_candidates_generation(), before + 2);
+    assert_eq!(*observed.lock(), vec![before + 1, before + 2]);
+}
+
+/// 调试结果与候选详情来自同一次搜索，不受后续 ID 复用影响。
+#[tokio::test]
+async fn debug_search_keeps_candidates_used_for_scoring() {
+    let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+    dispatcher.set_search_pipeline(SearchPipeline::without_engine(Vec::new(), 10));
+    seed_app_candidate(&dispatcher);
+    let (snapshot, scored) = dispatcher.debug_search_snapshot("", true).await;
+    let replaced = seed_candidate(&dispatcher, ExecutionTarget::App("other.app".into()));
+    let id = scored[0].candidate_id;
+    assert_eq!(id, replaced);
+    assert_eq!(
+        snapshot.get_candidate(id).unwrap().target.payload(),
+        "test.app"
+    );
+}
+
+/// 在求值和组装响应之间发布新缓存，旧列表必须仍携带原世代，回车不能执行新目标。
+#[tokio::test]
+async fn query_keeps_its_snapshot_generation_when_ids_are_reused() {
+    let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+    let executed = Arc::new(Mutex::new(Vec::new()));
+    dispatcher.register_executor(Arc::new(RecordingExecutor::new(executed.clone(), false)));
+    dispatcher.set_search_pipeline(SearchPipeline::without_engine(Vec::new(), 10));
+    let candidate_id = seed_app_candidate(&dispatcher);
+    let generation = dispatcher.get_candidates_generation();
+    let evaluated = dispatcher
+        .evaluate_query("query", &empty_query(), QueryChannel::Ui, None, None)
+        .await
+        .expect("默认搜索应成功");
+    dispatcher.apply_session_projection(&evaluated);
+    let new_id = seed_candidate(&dispatcher, ExecutionTarget::App("other.app".into()));
+    assert_eq!(candidate_id, new_id);
+    let routed = dispatcher.routed_from(evaluated);
+    assert!(
+        matches!(routed.response, QueryResponse::List { results } if results[0].id == candidate_id)
+    );
+    assert_eq!(routed.candidate_generation, generation);
+    let confirm = |candidate_generation| ConfirmRequest::Candidate {
+        candidate_id,
+        candidate_generation,
+        action_id: ACTION_EXECUTE.to_string(),
+        query_text: String::new(),
+        user_args: Vec::new(),
+        generation: routed.generation,
+        first_candidate_id: None,
+    };
+    dispatcher
+        .route_confirm("stale", confirm(routed.candidate_generation))
+        .await
+        .expect_err("必须拒绝过期列表");
+    assert!(executed.lock().is_empty());
+    dispatcher
+        .route_confirm("fresh", confirm(dispatcher.get_candidates_generation()))
+        .await
+        .expect("当前列表仍可正常执行");
+    assert_eq!(executed.lock().len(), 1);
+}
+
+/// 旧列表中的 ID 已被需要参数的新目标复用，确认必须在切换面板前被拒绝。
+#[tokio::test]
+async fn stale_candidate_cannot_open_param_panel_or_change_settings() {
+    let dispatcher = SessionDispatcher::new(Arc::new(PluginRegistry::new()));
+    dispatcher.enter_host_session(HostView::Search);
+    let candidate_id = seed_app_candidate(&dispatcher);
+    let candidate_generation = dispatcher.get_candidates_generation();
+    let request = ConfirmRequest::Candidate {
+        candidate_id,
+        candidate_generation,
+        action_id: ACTION_EXECUTE.to_string(),
+        query_text: String::new(),
+        user_args: Vec::new(),
+        generation: dispatcher.current_generation(),
+        first_candidate_id: None,
+    };
+    let new_id = seed_candidate(&dispatcher, ExecutionTarget::Command("echo {}".into()));
+    assert_eq!(candidate_id, new_id);
+    dispatcher
+        .route_confirm("stale", request)
+        .await
+        .expect_err("旧结果不得进入新目标的参数面板");
+    assert_eq!(dispatcher.current_view_str(), "search");
+    assert!(dispatcher
+        .candidate_exclude_options(candidate_id, candidate_generation)
+        .is_err());
+    assert!(matches!(
+        dispatcher
+            .pin_candidate(candidate_id, candidate_generation, ACTION_EXECUTE)
+            .await,
+        Err(SessionDispatcherError::InvalidState(_))
+    ));
 }

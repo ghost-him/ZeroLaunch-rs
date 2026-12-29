@@ -194,6 +194,7 @@ impl SessionDispatcher {
         }
         if self.is_query_stale(Some(gate)) {
             return Ok(Some(self.routed_from(EvaluatedQuery {
+                candidate_generation: None,
                 response: QueryResponse::Empty,
                 owner: Some(PINNED_PANEL_OWNER.to_string()),
                 current: false,
@@ -203,6 +204,7 @@ impl SessionDispatcher {
         let data = serde_json::to_value(PinnedPanelDataDto { items })
             .map_err(|e| SessionDispatcherError::Internal(e.to_string()))?;
         let evaluated = EvaluatedQuery {
+            candidate_generation: None,
             response: QueryResponse::CustomPanel {
                 panel_type: PINNED_PANEL_TYPE.to_string(),
                 data,
@@ -228,21 +230,13 @@ impl SessionDispatcher {
         candidate_generation: u64,
         action_id: &str,
     ) -> Result<usize, SessionDispatcherError> {
-        // 世代校验：缓存刷新后 id 重排，旧载荷可能指向别的候选项（与 execute_candidate 同口径）。
-        let candidate = {
-            let cached = self.cached_candidates.read();
-            if candidate_generation != 0 && cached.generation() != candidate_generation {
-                return Err(SessionDispatcherError::InvalidState(format!(
-                    "候选缓存已刷新（世代 {} != {}），请重试",
-                    cached.generation(),
-                    candidate_generation
-                )));
-            }
-            cached
-                .get_candidate(candidate_id)
-                .cloned()
-                .ok_or(SessionDispatcherError::CandidateNotFound(candidate_id))?
-        };
+        // 提取图标和保存配置可能耗时，只保留本次命中的候选项。
+        let candidate = self
+            .checked_candidates(candidate_generation)
+            .map_err(SessionDispatcherError::InvalidState)?
+            .get_candidate(candidate_id)
+            .cloned()
+            .ok_or(SessionDispatcherError::CandidateNotFound(candidate_id))?;
         let target_type = candidate.target.target_type().as_str().to_string();
         let target = candidate.target.payload().to_string();
         let mut items = self.pinned_panels();

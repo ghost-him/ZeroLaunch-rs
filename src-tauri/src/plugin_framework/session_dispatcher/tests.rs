@@ -1323,7 +1323,9 @@ async fn executed_candidate_records_accuracy() {
     dispatcher.set_search_accuracy(stats.clone());
     let emitted = Arc::new(Mutex::new(Vec::new()));
     let emitted_for_cb = emitted.clone();
-    dispatcher.set_search_accuracy_emitter(Arc::new(move |snapshot| {
+    let stats_for_cb = stats.clone();
+    dispatcher.set_search_accuracy_emitter(Arc::new(move || {
+        let snapshot = stats_for_cb.snapshot();
         emitted_for_cb
             .lock()
             .push((snapshot.total, snapshot.success));

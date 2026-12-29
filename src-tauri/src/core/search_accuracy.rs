@@ -2,6 +2,7 @@ use crate::core::storage::{HostStorage, StorageArea};
 use crate::utils::atomic_file::write_atomic;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
@@ -15,7 +16,7 @@ const STATS_FILE_NAME: &str = "search_accuracy.jsonl";
 /// 统计明细格式版本；版本不匹配的历史明细不再载入，留在文件中不迁移。
 const STATS_SCHEMA_VERSION: u32 = 2;
 
-/// 排行快照保留的目标数量上限，避免 IPC 每次广播随历史目标数无限增长。
+/// 排行快照保留的目标数量上限，限制 IPC 响应及导出的排行长度。
 const TOP_RANKING_LIMIT: usize = 10;
 
 /// 查询串与目标候选项搜索关键字的子串关系 —— 非布尔记录，保留命中关键字信息便于后续分析。
@@ -74,16 +75,6 @@ impl QueryKeywordMatch {
             None => Self::NoSubstring,
         }
     }
-
-    /// 是否属于直接子串命中（子串匹配率分子）。
-    fn is_substring(&self) -> bool {
-        matches!(self, Self::Substring { .. })
-    }
-
-    /// 是否参与直接子串匹配率分母（空查询与缺失记录不参与；聚合侧仅统计首位命中记录）。
-    fn is_eligible(&self) -> bool {
-        matches!(self, Self::Substring { .. } | Self::NoSubstring)
-    }
 }
 
 /// 一次候选项成功启动的明细 —— 查询文本、候选项显示名与执行目标、
@@ -121,12 +112,13 @@ struct AccuracyEntry {
 ///
 /// 仅由 `SearchAccuracyStats` 在统计锁内读写；明细是唯一权威，
 /// 快照与导出均由 `records` 派生。
+#[derive(Default)]
 struct AccuracyState {
     /// 按记录顺序排列的全部成功启动明细；与 JSONL 有效行一一对应。
     records: Vec<AccuracyEntry>,
     /// JSONL 追加日志句柄；`None` 表示尚未打开或上次打开/写入失败待重开。
     log_file: Option<File>,
-    /// 上次追加失败可能留下未以换行结束的残片，下次写入前补换行分隔。
+    /// 上次退出或写入失败时可能缺少行尾换行，下一次追加前补齐。
     needs_separator: bool,
 }
 
@@ -185,86 +177,69 @@ struct AccuracyExport<'a> {
     records: &'a [AccuracyEntry],
 }
 
-impl AccuracyState {
-    /// 以载入的明细构造统计状态；追加日志句柄延迟到首次记录时打开。
-    /// 参数：records - 从 JSONL 载入的有效启动明细。
-    /// 返回：未打开日志句柄的统计状态。
-    fn new(records: Vec<AccuracyEntry>) -> Self {
-        Self {
-            records,
-            log_file: None,
-            needs_separator: false,
-        }
-    }
+/// 仅在生成快照时借用明细，按执行目标记录榜单内最近的显示名与累计次数。
+type LaunchCounts<'a> = HashMap<&'a str, (&'a str, u64)>;
 
-    /// 将启动明细按目标聚合为排行（启动次数降序，同次数按候选名升序）。
-    ///
-    /// 参数：entries - 参与聚合的启动明细迭代器（可已过滤非首项）。
-    /// 返回：最多 `TOP_RANKING_LIMIT` 项排行；同一目标取迭代中最后出现的显示名。
-    fn rank_launches<'a>(
-        entries: impl Iterator<Item = &'a AccuracyEntry>,
-    ) -> Vec<SearchAccuracyRankingEntry> {
-        let mut launches: HashMap<&'a str, (&'a str, u64)> = HashMap::new();
-        for entry in entries {
-            launches
-                .entry(entry.target.as_str())
-                .and_modify(|(candidate, count)| {
-                    *candidate = entry.candidate.as_str();
-                    *count += 1;
-                })
-                .or_insert((entry.candidate.as_str(), 1));
-        }
-        let mut ranked: Vec<(&'a str, &'a str, u64)> = launches
+impl AccuracyEntry {
+    /// 将本次启动计入指定榜单，同一目标的后续记录更新其显示名。
+    fn count_launch<'a>(&'a self, counts: &mut LaunchCounts<'a>) {
+        let (name, count) = counts.entry(&self.target).or_default();
+        *name = &self.candidate;
+        *count += 1;
+    }
+}
+
+impl AccuracyState {
+    /// 按次数降序、显示名和目标升序选出前十名，仅为入榜项复制显示名。
+    fn rank_launches(counts: LaunchCounts<'_>) -> Vec<SearchAccuracyRankingEntry> {
+        let mut ranked: Vec<_> = counts
             .into_iter()
-            .map(|(target, (candidate, count))| (target, candidate, count))
+            .map(|(target, (name, count))| (Reverse(count), name, target))
             .collect();
-        ranked.sort_by(|a, b| {
-            b.2.cmp(&a.2)
-                .then_with(|| a.1.cmp(b.1))
-                .then_with(|| a.0.cmp(b.0))
-        });
+        if ranked.len() > TOP_RANKING_LIMIT {
+            ranked.select_nth_unstable(TOP_RANKING_LIMIT);
+            ranked.truncate(TOP_RANKING_LIMIT);
+        }
+        ranked.sort_unstable();
         ranked
             .into_iter()
-            .take(TOP_RANKING_LIMIT)
-            .map(|(_, candidate, count)| SearchAccuracyRankingEntry {
-                candidate: candidate.to_string(),
+            .map(|(Reverse(count), name, _)| SearchAccuracyRankingEntry {
+                candidate: name.to_string(),
                 count,
             })
             .collect()
     }
 
-    /// 投影为 IPC 快照（本投影的唯一构造入口；聚合计数与排行由明细派生）。
+    /// 一次遍历生成快照。非首位启动只计入排行，不参与首位命中的子串匹配率。
     fn to_snapshot(&self) -> SearchAccuracySnapshot {
-        // 直接子串匹配率只统计首位命中记录：非首位启动反映排序结果，不纳入匹配质量口径。
-        let substring_eligible = self
-            .records
-            .iter()
-            .filter(|entry| entry.first_candidate.is_none())
-            .filter_map(|entry| entry.keyword_match.as_ref())
-            .filter(|relation| relation.is_eligible())
-            .count() as u64;
-        let substring_matches = self
-            .records
-            .iter()
-            .filter(|entry| entry.first_candidate.is_none())
-            .filter_map(|entry| entry.keyword_match.as_ref())
-            .filter(|relation| relation.is_substring())
-            .count() as u64;
+        let mut launches = LaunchCounts::new();
+        let mut non_first = LaunchCounts::new();
+        let mut success = 0;
+        let mut substring_matches = 0;
+        let mut substring_eligible = 0;
+        for entry in &self.records {
+            entry.count_launch(&mut launches);
+            if entry.first_candidate.is_some() {
+                entry.count_launch(&mut non_first);
+                continue;
+            }
+            success += 1;
+            match entry.keyword_match {
+                Some(QueryKeywordMatch::Substring { .. }) => {
+                    substring_matches += 1;
+                    substring_eligible += 1;
+                }
+                Some(QueryKeywordMatch::NoSubstring) => substring_eligible += 1,
+                Some(QueryKeywordMatch::EmptyQuery) | None => {}
+            }
+        }
         SearchAccuracySnapshot {
             total: self.records.len() as u64,
-            success: self
-                .records
-                .iter()
-                .filter(|entry| entry.first_candidate.is_none())
-                .count() as u64,
+            success,
             substring_matches,
             substring_eligible,
-            top_launches: Self::rank_launches(self.records.iter()),
-            top_non_first_launches: Self::rank_launches(
-                self.records
-                    .iter()
-                    .filter(|entry| entry.first_candidate.is_some()),
-            ),
+            top_launches: Self::rank_launches(launches),
+            top_non_first_launches: Self::rank_launches(non_first),
         }
     }
 
@@ -277,11 +252,8 @@ impl AccuracyState {
     }
 }
 
-/// 搜索准确率更新推送回调 —— 由 bootstrap 拿到 AppHandle 后注入。
-///
-/// 参数为本次记录后的最新快照，供设置窗口实时刷新统计页；
-/// CLI 等无窗口场景不注入。
-pub type SearchAccuracyEmitter = Arc<dyn Fn(SearchAccuracySnapshot) + Send + Sync>;
+/// 仅通知统计已变更，统计页通过现有快照命令按需读取。CLI 无需注入。
+pub type SearchAccuracyEmitter = Arc<dyn Fn() + Send + Sync>;
 
 /// 搜索准确率统计导出错误 —— 序列化快照或写入目标文件失败。
 ///
@@ -309,7 +281,7 @@ impl std::error::Error for SearchAccuracyExportError {}
 /// 搜索准确率统计 —— 维护逐条启动明细并追加落盘到 JSONL 日志。
 ///
 /// 由 bootstrap 构造并注入 SessionDispatcher：写入口只有 `record`
-/// （候选项执行成功后调用），读入口只有 `snapshot`（IPC 命令）。
+/// （候选项执行成功后调用），仅在读取快照或导出时聚合。
 /// 聚合计数由明细派生，不单独存储。
 pub struct SearchAccuracyStats {
     /// 宿主文件服务（统计固定落在配置作用域的独立 JSONL 文件中）。
@@ -326,21 +298,16 @@ impl SearchAccuracyStats {
     /// 返回：统计实例；旧版统计文件不再读取、保持原样；JSONL 中存在旧格式版本时跳过，
     ///       坏行按有效行恢复，必要时触发一次原子修复重写。
     pub fn load(storage: Arc<HostStorage>) -> Self {
-        let (records, needs_repair) = read_entries(&storage);
-        if needs_repair {
-            rewrite_entries(&storage, &records);
-        }
-        let path = storage.root(StorageArea::Config).join(STATS_FILE_NAME);
-        let stats = Self {
-            storage,
-            state: Mutex::new(AccuracyState::new(records)),
-        };
-        let snapshot = stats.snapshot();
+        let state = read_entries(&storage);
         debug!(
-            "搜索准确率统计已载入: {:?}, 启动 {} 次 / 首位命中 {} 次 / 首位命中内直接子串 {} 次",
-            path, snapshot.total, snapshot.success, snapshot.substring_matches
+            "搜索准确率统计已载入: {:?}, 启动 {} 次",
+            storage.root(StorageArea::Config).join(STATS_FILE_NAME),
+            state.records.len()
         );
-        stats
+        Self {
+            storage,
+            state: Mutex::new(state),
+        }
     }
 
     /// 记录一次候选项成功启动。
@@ -349,7 +316,6 @@ impl SearchAccuracyStats {
     ///       target - 候选项执行目标原文；first_candidate - 列表首位候选项显示名
     ///       （None 表示本次启动项即首位）；keyword_match - 查询串与目标候选项
     ///       搜索关键字的子串关系。
-    /// 返回：记录后的最新快照（供推送方广播实时统计）。
     /// 说明：向 JSONL 日志追加一行明细，聚合计数由明细派生；
     /// 打开/写入失败仅告警——统计可再累积，不影响执行结果。
     pub fn record(
@@ -359,9 +325,7 @@ impl SearchAccuracyStats {
         target: &str,
         first_candidate: Option<&str>,
         keyword_match: QueryKeywordMatch,
-    ) -> SearchAccuracySnapshot {
-        // 持锁追加：保证内存明细顺序与 JSONL 行顺序一致，单写者无并发覆盖。
-        let mut state = self.state.lock();
+    ) {
         let entry = AccuracyEntry {
             schema_version: STATS_SCHEMA_VERSION,
             query: query.to_string(),
@@ -370,13 +334,14 @@ impl SearchAccuracyStats {
             first_candidate: first_candidate.map(str::to_string),
             keyword_match: Some(keyword_match),
         };
-        let line = serde_json::to_string(&entry);
-        state.records.push(entry);
-        match line {
-            Ok(line) => self.append_line(&mut state, &line),
-            Err(e) => warn!("搜索准确率统计序列化失败: {}, 错误: {}", STATS_FILE_NAME, e),
+        // 同一把锁保证内存与日志顺序一致，写入失败仍保留本次会话的记录。
+        let mut state = self.state.lock();
+        if let Err(e) = self.append_entry(&mut state, &entry) {
+            state.log_file = None;
+            state.needs_separator = true;
+            warn!("搜索准确率统计追加失败: {}, 错误: {}", STATS_FILE_NAME, e);
         }
-        state.to_snapshot()
+        state.records.push(entry);
     }
 
     /// 读取统计快照（IPC 命令使用）。
@@ -399,122 +364,97 @@ impl SearchAccuracyStats {
             .map_err(|e| SearchAccuracyExportError::Write(e.to_string()))
     }
 
-    /// 向 JSONL 日志追加一行（持锁调用）；打开或写入失败仅告警。
-    ///
-    /// 参数：state - 已加锁的统计状态；line - 不含换行的单条明细 JSON。
-    /// 返回：无；写入失败时关闭句柄并标记下次写入前补换行分隔。
-    fn append_line(&self, state: &mut AccuracyState, line: &str) {
-        if state.log_file.is_none() {
-            match self
-                .storage
-                .open_append(StorageArea::Config, STATS_FILE_NAME)
-            {
-                Ok(file) => state.log_file = Some(file),
-                Err(e) => {
-                    warn!("搜索准确率统计打开失败: {}, 错误: {}", STATS_FILE_NAME, e);
-                    return;
-                }
-            }
-        }
-        let mut buffer = String::with_capacity(line.len() + 2);
+    /// 持锁追加一条明细，复用文件句柄；序列化或写入失败时交由调用方处理。
+    fn append_entry(
+        &self,
+        state: &mut AccuracyState,
+        entry: &AccuracyEntry,
+    ) -> std::io::Result<()> {
+        let mut line = Vec::new();
         if state.needs_separator {
-            buffer.push('\n');
+            line.push(b'\n');
         }
-        buffer.push_str(line);
-        buffer.push('\n');
-        let write_result = match state.log_file.as_mut() {
-            Some(file) => file.write_all(buffer.as_bytes()),
-            None => return,
+        serde_json::to_writer(&mut line, entry)?;
+        line.push(b'\n');
+        let file = match &mut state.log_file {
+            Some(file) => file,
+            None => state.log_file.insert(
+                self.storage
+                    .open_append(StorageArea::Config, STATS_FILE_NAME)?,
+            ),
         };
-        match write_result {
-            Ok(()) => state.needs_separator = false,
-            Err(e) => {
-                // 写入可能只落下一段残片：关闭句柄，下次重开并在行首补换行分隔。
-                state.needs_separator = true;
-                state.log_file = None;
-                warn!("搜索准确率统计写入失败: {}, 错误: {}", STATS_FILE_NAME, e);
-            }
-        }
+        file.write_all(&line)?;
+        state.needs_separator = false;
+        Ok(())
     }
 }
 
-/// 逐行读取 JSONL 统计日志；无效行记告警并跳过。
-///
-/// 参数：storage - 宿主文件服务（统计文件位于配置作用域）。
-/// 返回：`(有效明细, 是否存在需原子修复重写的无效行)`。
-fn read_entries(storage: &HostStorage) -> (Vec<AccuracyEntry>, bool) {
-    let content = match storage.read_text(StorageArea::Config, STATS_FILE_NAME) {
-        Ok(Some(content)) => content,
-        Ok(None) => {
-            debug!("搜索准确率统计文件不存在，按空统计启动");
-            return (Vec::new(), false);
+/// 只加载当前版本。空行和其他版本原样保留，损坏的行返回错误供调用方单独清理。
+fn parse_entry(raw: &[u8]) -> std::io::Result<Option<AccuracyEntry>> {
+    let line = std::str::from_utf8(raw)
+        .map_err(std::io::Error::other)?
+        .trim();
+    if line.is_empty() {
+        return Ok(None);
+    }
+    match serde_json::from_str::<AccuracyEntry>(line) {
+        Ok(entry) => Ok((entry.schema_version == STATS_SCHEMA_VERSION).then_some(entry)),
+        Err(e) if e.is_data() => {
+            // 新版本可能改变字段类型。仅在类型不匹配时检查原始版本，正常记录只解析一次。
+            let value: serde_json::Value = serde_json::from_str(line)?;
+            match value["schemaVersion"].as_u64() {
+                Some(version) if version != u64::from(STATS_SCHEMA_VERSION) => Ok(None),
+                _ => Err(e.into()),
+            }
         }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// 按字节分行，单行截断（包括半个 UTF-8 字符）不影响其余记录。仅发现坏行时复制原文修复。
+fn read_entries(storage: &HostStorage) -> AccuracyState {
+    let mut state = AccuracyState::default();
+    let content = match storage.read_bytes(StorageArea::Config, STATS_FILE_NAME) {
+        Ok(Some(content)) => content,
+        Ok(None) => return state,
         Err(e) => {
             warn!("搜索准确率统计文件读取失败，按空统计启动: {}", e);
-            return (Vec::new(), false);
+            state.needs_separator = true;
+            return state;
         }
     };
-    if content.trim().is_empty() {
-        return (Vec::new(), false);
-    }
-    let mut entries = Vec::new();
-    let mut needs_repair = false;
-    for (index, line) in content.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        match serde_json::from_str::<AccuracyEntry>(line) {
-            Ok(entry) if entry.schema_version == STATS_SCHEMA_VERSION => entries.push(entry),
-            Ok(entry) => {
-                debug!(
-                    "搜索准确率统计第 {} 行格式版本不兼容（{} != {}），已跳过",
-                    index + 1,
-                    entry.schema_version,
-                    STATS_SCHEMA_VERSION
-                );
-            }
+    state.needs_separator = !content.is_empty() && !content.ends_with(b"\n");
+    let mut repaired: Option<Vec<u8>> = None;
+    let mut offset = 0;
+    for (index, raw) in content.split_inclusive(|&byte| byte == b'\n').enumerate() {
+        let start = offset;
+        offset += raw.len();
+        match parse_entry(raw) {
+            Ok(Some(entry)) => state.records.push(entry),
+            Ok(None) => {}
             Err(e) => {
-                needs_repair = true;
-                warn!(
-                    "搜索准确率统计第 {} 行解析失败，已跳过: {}, 错误: {}",
-                    index + 1,
-                    STATS_FILE_NAME,
-                    e
-                );
+                warn!("搜索准确率统计第 {} 行解析失败，已跳过: {}", index + 1, e);
+                repaired.get_or_insert_with(|| content[..start].to_vec());
+                continue;
             }
         }
-    }
-    (entries, needs_repair)
-}
-
-/// 原子重写 JSONL 日志（坏行修复用）；逐条写入单行 JSON 并以换行结尾。
-///
-/// 参数：storage - 宿主文件服务；entries - 需要保留的有效明细。
-/// 返回：无；序列化或原子写失败仅告警（内存数据仍有效）。
-fn rewrite_entries(storage: &HostStorage, entries: &[AccuracyEntry]) {
-    let mut content = String::new();
-    for entry in entries {
-        match serde_json::to_string(entry) {
-            Ok(line) => {
-                content.push_str(&line);
-                content.push('\n');
-            }
-            Err(e) => {
-                warn!(
-                    "搜索准确率统计修复序列化失败: {}, 错误: {}",
-                    STATS_FILE_NAME, e
-                );
-                return;
-            }
+        if let Some(bytes) = &mut repaired {
+            bytes.extend_from_slice(raw);
         }
     }
-    if let Err(e) = storage.write_atomic(StorageArea::Config, STATS_FILE_NAME, content.as_bytes()) {
-        warn!(
-            "搜索准确率统计修复写入失败: {}, 错误: {}",
-            STATS_FILE_NAME, e
-        );
+    if let Some(mut bytes) = repaired {
+        if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+            bytes.push(b'\n');
+        }
+        match storage.write_atomic(StorageArea::Config, STATS_FILE_NAME, &bytes) {
+            Ok(()) => state.needs_separator = false,
+            Err(e) => warn!(
+                "搜索准确率统计修复写入失败: {}, 错误: {}",
+                STATS_FILE_NAME, e
+            ),
+        }
     }
+    state
 }
 
 #[cfg(test)]
@@ -751,9 +691,31 @@ mod tests {
         assert_eq!(snapshot.top_launches.len(), TOP_RANKING_LIMIT);
         assert_eq!(snapshot.top_launches[0].candidate, "App0-renamed");
         assert_eq!(snapshot.top_launches[0].count, 3);
+        // 同次数按显示名字典序截断，不能受 HashMap 遍历顺序影响。
+        assert_eq!(
+            snapshot
+                .top_launches
+                .iter()
+                .skip(1)
+                .map(|item| item.candidate.as_str())
+                .collect::<Vec<_>>(),
+            ["App1", "App10", "App11", "App2", "App3", "App4", "App5", "App6", "App7"]
+        );
         assert_eq!(snapshot.top_non_first_launches.len(), 1);
         assert_eq!(snapshot.top_non_first_launches[0].candidate, "App0-renamed");
         assert_eq!(snapshot.top_non_first_launches[0].count, 2);
+
+        // 后续首位启动只更新总榜的名称，非首位榜保留该目标上次非首位启动时的名称。
+        stats.record(
+            "q",
+            "新版名称",
+            "C:/Apps/0.exe",
+            None,
+            QueryKeywordMatch::NoSubstring,
+        );
+        let updated = stats.snapshot();
+        assert_eq!(updated.top_launches[0].candidate, "新版名称");
+        assert_eq!(updated.top_non_first_launches[0].candidate, "App0-renamed");
     }
 
     /// 缺失、损坏或截断尾行的统计日志按有效行启动，坏行触发原子修复清理。
@@ -814,6 +776,43 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(lines[1]).unwrap()["firstCandidate"],
             "A"
         );
+    }
+
+    /// 末行完整但缺少换行时，后续追加不能把两次启动拼成一行。
+    #[test]
+    fn append_after_unterminated_record_preserves_both_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATS_FILE_NAME);
+        let first = r#"{"schemaVersion":2,"candidate":"编辑器","target":"editor"}"#;
+        std::fs::write(&path, first).unwrap();
+        let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
+        assert_eq!(stats.snapshot().total, 1);
+        stats.record("b", "B", "b", None, QueryKeywordMatch::NoSubstring);
+        drop(stats);
+
+        let restarted = SearchAccuracyStats::load(temp_storage(dir.path()));
+        assert_eq!(restarted.snapshot().total, 2);
+    }
+
+    /// UTF-8 多字节字符被截断时仅舍弃坏行，保留前后有效行及未识别版本的原文。
+    #[test]
+    fn repair_isolates_invalid_utf8_and_keeps_other_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(STATS_FILE_NAME);
+        let first = r#"{"schemaVersion":2,"candidate":"编辑器","target":"a","extra":42}"#;
+        let other = r#"{"schemaVersion":3,"target":{"id":1}}"#;
+        let last = r#"{"schemaVersion":2,"candidate":"浏览器","target":"b"}"#;
+        let mut log = format!("{first}\r\n{other}\n").into_bytes();
+        log.extend_from_slice(b"{\"schemaVersion\":2,\"target\":false}\n");
+        log.extend_from_slice(b"{\"candidate\":\"\xe4\xb8\n");
+        log.extend_from_slice(format!("{last}\n").as_bytes());
+        log.extend_from_slice(b"{\"candidate\":\"\xe4\xb8");
+        std::fs::write(&path, log).unwrap();
+
+        let stats = SearchAccuracyStats::load(temp_storage(dir.path()));
+        assert_eq!(stats.snapshot().total, 2);
+        let repaired = std::fs::read_to_string(path).unwrap();
+        assert_eq!(repaired, format!("{first}\r\n{other}\n{last}\n"));
     }
 
     /// 导出写出聚合字段 + 按记录顺序排列的全量明细。

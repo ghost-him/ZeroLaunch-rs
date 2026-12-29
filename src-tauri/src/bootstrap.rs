@@ -130,13 +130,12 @@ pub(crate) async fn init_app_state(
     state.set_main_handle(Arc::new(app.app_handle().clone()));
     debug!("应用句柄设置完成");
 
-    // 每次记录准确率后向设置窗口广播最新快照：统计页据此实时刷新。
+    // 只通知统计变更，统计页挂载时才请求快照，避免每次启动都遍历历史。
     let app_handle_for_stats = state.get_main_handle();
     state
         .get_session_dispatcher()
-        .set_search_accuracy_emitter(Arc::new(move |snapshot| {
-            let _ =
-                app_handle_for_stats.emit_to("setting_window", "search-accuracy-updated", snapshot);
+        .set_search_accuracy_emitter(Arc::new(move || {
+            let _ = app_handle_for_stats.emit_to("setting_window", "search-accuracy-updated", ());
         }));
 
     // 初始化应用资源服务（图标等内置资源）

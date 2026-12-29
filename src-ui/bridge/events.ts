@@ -1,6 +1,6 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWebview, type DragDropEvent } from '@tauri-apps/api/webview'
-import type { ConfigChangedPayload, SessionStateEvent, PluginEventPayload, IconUpdatedPayload, SearchAccuracySnapshot } from './contract'
+import type { ConfigChangedPayload, SessionStateEvent, PluginEventPayload, IconUpdatedPayload } from './contract'
 
 /**
  * 监听当前 webview 的原生文件拖放事件（enter / over / drop / leave）。
@@ -83,14 +83,7 @@ export function onShowWindow(callback: () => void): Promise<UnlistenFn> {
   })
 }
 
-/**
- * 搜索准确率更新事件。
- * 每次候选项成功启动并记录统计后广播最新快照，设置窗口的统计页据此实时刷新。
- */
-export function onSearchAccuracyUpdated(
-  callback: (payload: SearchAccuracySnapshot) => void,
-): Promise<UnlistenFn> {
-  return listen<SearchAccuracySnapshot>('search-accuracy-updated', (event) => {
-    callback(event.payload)
-  })
+/** 统计变更只发送通知，统计页挂载时才按需读取快照。 */
+export function onSearchAccuracyUpdated(callback: () => void): Promise<UnlistenFn> {
+  return listen('search-accuracy-updated', callback)
 }

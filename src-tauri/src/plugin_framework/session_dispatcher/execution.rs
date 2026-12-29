@@ -341,17 +341,17 @@ impl SessionDispatcher {
                 // 锁在块内读取并立即释放，落盘不跨 await。
                 let stats = self.search_accuracy.read().clone();
                 if let Some(stats) = stats {
-                    let snapshot = stats.record(
+                    stats.record(
                         query_text,
                         &exec_ctx.display_name,
                         exec_ctx.target.payload(),
                         first_candidate.as_deref(),
                         accuracy_keyword_match,
                     );
-                    // 记录后广播最新快照：设置窗口的统计页据此实时刷新。
+                    // 在释放统计锁后通知设置窗口，允许订阅方立即读取最新快照。
                     let emitter = self.search_accuracy_emitter.read().clone();
                     if let Some(emitter) = emitter {
-                        emitter(snapshot);
+                        emitter();
                     }
                 }
             }

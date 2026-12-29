@@ -77,10 +77,9 @@ export function buildFieldConfigs(contribution: SettingsContribution): FieldConf
   const seen = new Set<string>()
   return ui
     .map((metadata) => {
-      const key = pointerToKey(metadata.pointer)
-      if (!seen.add(key)) throw new Error(`设置 schema 存在重复 UI 指针: ${metadata.pointer}`)
+      const key = uniqueUiKey(metadata.pointer, seen, '设置 schema')
       const schema = properties[key]
-      if (!schema) {
+      if (!Object.hasOwn(properties, key) || !schema) {
         throw new Error(`设置 schema 缺少 UI 指针对应字段: ${metadata.pointer}`)
       }
       return {
@@ -177,6 +176,14 @@ export function pointerToKey(pointer: string): string {
   return encoded.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
+/** 每个对象内按解码后的字段名去重。 */
+function uniqueUiKey(pointer: string, seen: Set<string>, path: string): string {
+  const key = pointerToKey(pointer)
+  if (seen.has(key)) throw new Error(`${path} 存在重复 UI 指针: ${pointer}`)
+  seen.add(key)
+  return key
+}
+
 /** 递归检查完整 schema 的 UI metadata，确保错误在字段渲染前可见。 */
 function validateSchemaMetadata(contribution: SettingsContribution): void {
   for (const [key, schema] of Object.entries(contribution.properties)) {
@@ -196,10 +203,11 @@ function validateSchemaNodeMetadata(schema: SchemaNode, path: string): void {
   }
   const seen = new Set<string>()
   for (const metadata of schema.ui) {
-    const key = pointerToKey(metadata.pointer)
-    if (!seen.add(key)) throw new Error(`${path} 存在重复 UI 指针: ${metadata.pointer}`)
+    const key = uniqueUiKey(metadata.pointer, seen, path)
     const childSchema = schema.properties[key]
-    if (!childSchema) throw new Error(`${path} 的 UI 指针没有对应属性: ${metadata.pointer}`)
+    if (!Object.hasOwn(schema.properties, key) || !childSchema) {
+      throw new Error(`${path} 的 UI 指针没有对应属性: ${metadata.pointer}`)
+    }
     validateSchemaNodeMetadata(childSchema, `${path}/${key}`)
   }
 }
@@ -494,12 +502,9 @@ export function getObjectFieldDefs(schema: SchemaNode, includeHidden = false): F
   return [...schema.ui]
     .sort((a, b) => a.order - b.order)
     .map((ui) => {
-      const key = pointerToKey(ui.pointer)
-      if (!seen.add(key)) {
-        throw new Error(`object schema 存在重复 UI 指针: ${ui.pointer}`)
-      }
+      const key = uniqueUiKey(ui.pointer, seen, 'object schema')
       const childSchema = schema.properties[key]
-      if (!childSchema) {
+      if (!Object.hasOwn(schema.properties, key) || !childSchema) {
         throw new Error(`object schema 的 UI 指针没有对应属性: ${ui.pointer}`)
       }
       return {

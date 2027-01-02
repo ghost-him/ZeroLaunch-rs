@@ -311,6 +311,11 @@ pub const OPENAI_COMPATIBLE_VENDORS: &[OpenAiVendor] = &[
         label: "Mistral",
         base_url: "https://api.mistral.ai/v1",
     },
+    OpenAiVendor {
+        id: "aiapi-network",
+        label: "AI API (aiapi.network)",
+        base_url: "https://api.aiapi.network/v1",
+    },
 ];
 
 /// 自定义厂商的保留标识；地址与模型前缀由用户在设置页填写。
@@ -451,6 +456,22 @@ mod tests {
         assert_eq!(s.base_url, "http://x/v1");
         assert_eq!(s.api_key, "");
         assert!(s.models.is_empty());
+    }
+
+    /// 验证 AI API 预设使用内置地址，且不会沿用切换前保存的自定义地址与标识。
+    #[test]
+    fn aiapi_network_preset_uses_builtin_address() {
+        let mut s: ModelOpenAiSettings = serde_json::from_value(serde_json::json!({
+            "provider": "aiapi-network",
+            "provider_label": "my-vendor",
+            "base_url": "http://x/v1"
+        }))
+        .unwrap();
+        s.normalize();
+        assert_eq!(s.base_url, "https://api.aiapi.network/v1");
+        assert_eq!(s.api_base_url(), "https://api.aiapi.network/v1");
+        assert_eq!(s.vendor_id(), "aiapi-network");
+        assert!(s.provider_label.is_empty());
     }
 
     #[test]
